@@ -68,6 +68,7 @@ jobs:
           ~/godot/godot --headless --path app --import
           ~/godot/godot --headless --path app --export-debug Phones ../build/PanelMaker.apk
           "$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner" verify --print-certs build/PanelMaker.apk | grep SHA-256
+          "$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)aapt2" dump permissions build/PanelMaker.apk | tee /dev/stderr | grep -q REQUEST_INSTALL_PACKAGES  # else it can't update itself
           unzip -l build/PanelMaker.apk | grep -q libgodot_android.so
           ls -la build; echo "Key: $KEY" >> "$GITHUB_STEP_SUMMARY"
       - name: The version, for the app's own check
