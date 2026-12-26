@@ -9,7 +9,7 @@ A small app for making comic panels and comic pages with little clay-style chara
 - Put saved panels together on a comic page, with many layouts and frame edges.
 
 ## The characters
-The app has no characters inside it. They are separate `.glb` files made for Panel Maker: use **Import a folder** in the app to bring them in.
+The app has no characters inside it. They are separate `.glb` files made for Panel Maker: get them from [the characters release](https://github.com/ronmurphy/PanelMaker/releases/tag/characters), unzip them into a folder, and use **Import a folder** in the app to bring them in.
 
 ## Run it
     godot --path app
