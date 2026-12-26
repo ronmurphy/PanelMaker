@@ -68,7 +68,7 @@ func fetch() -> void:
 	_line.text = "0 of %s" % Web.mb(news.size)
 	_choice("Stop", leave)
 	place()
-	var wrong: String = await desk.web.file(desk.web.from + "latest/download/PanelMaker.apk", APK, news.size, news.sha256, func(x: float) -> bool:
+	var wrong: String = await desk.web.file(desk.web.from + "download/v%s/PanelMaker.apk" % news.version, APK, news.size, news.sha256, func(x: float) -> bool:
 		_bar.value = x
 		_line.text = "%d of %s" % [roundi(x * news.size / 1e6), Web.mb(news.size)]
 		return _stop)
