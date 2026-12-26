@@ -1,0 +1,227 @@
+class_name Web
+extends Node
+## Characters from the app's page on GitHub, tapped on the page Add, and the news that there is a newer Panel Maker (update.gd asks).
+## The app sends nothing: it only reads two small lists when it opens, and gets what somebody taps.
+## After "--": "web=off" stays off the internet, "web=http://127.0.0.1:8000/" reads from there (test/web.sh).
+
+const FROM := "https://github.com/ronmurphy/PanelMaker/releases/"
+const LIST := "user://web.json"  ## the list as it was last, for when there is no internet
+const GOT := "user://got.dat"  ## name -> which zip they came from, to see that there is a newer one
+const PART := "user://web.part"
+const ONE := "user://web.glb"
+const QUIET := 25.0  ## seconds without a byte: the download has broken off
+
+var desk: Control  ## main.gd
+var from := FROM
+var on := true
+var trying := false  ## a made-up address: a test, also on a PC
+var looking := false
+var people: Array = []  ## [{name, type, zip, size, sha256, files, face}]
+var faces := {}  ## name -> [the picture, the same in gray]
+var now := ""  ## who is on the way
+var part := 0.0  ## how much of them is here
+var queue: Array[String] = []
+var _coming := []  ## they were tapped: they walk in
+var _got := {}
+var _running := false
+
+func _init(desk_: Control) -> void:
+	desk = desk_
+	for a in OS.get_cmdline_user_args():
+		if a == "web=off":
+			on = false
+		elif a.begins_with("web="):
+			from = a.trim_prefix("web=")
+			trying = true
+	if not on:
+		return
+	for f: String in [PART, ONE]:
+		if FileAccess.file_exists(f):
+			DirAccess.remove_absolute(f)
+	var g := FileAccess.open(GOT, FileAccess.READ)
+	var d: Variant = g.get_var() if g else null
+	_got = d if d is Dictionary else {}
+	if FileAccess.file_exists(LIST):
+		_read(FileAccess.get_file_as_string(LIST))
+
+## There are characters to show.
+func here() -> bool:
+	return not people.is_empty()
+
+func look() -> void:
+	if not on or looking:
+		return
+	looking = true
+	desk.far_changed()
+	var t := await text(from + "download/characters/characters.json")
+	looking = false
+	var was := people.map(func(p: Dictionary) -> String: return p.sha256)
+	if t != "" and _read(t):
+		var f := FileAccess.open(LIST, FileAccess.WRITE)
+		if f:
+			f.store_string(t)
+	if was.is_empty() or was != people.map(func(p: Dictionary) -> String: return p.sha256):
+		desk.far_changed()
+
+func _read(t: String) -> bool:
+	var j := JSON.new()
+	if j.parse(t) != OK or not j.data is Dictionary or int(j.data.get("version", 0)) != 1 or not j.data.get("characters") is Array:
+		return false  # a list from later on, for a newer app
+	var all := []
+	for p: Variant in j.data.characters:
+		if not (p is Dictionary and p.has_all(["name", "zip", "size", "sha256", "files", "face"])):
+			continue
+		var i := Image.new()
+		if i.load_webp_from_buffer(Marshalls.base64_to_raw(p.face)) != OK:
+			continue
+		var gray := i.duplicate() as Image
+		gray.convert(Image.FORMAT_L8)
+		gray.convert(Image.FORMAT_RGBA8)
+		gray.adjust_bcs(0.72, 0.8, 1.0)
+		faces[p.name] = [ImageTexture.create_from_image(i), ImageTexture.create_from_image(gray)]
+		all.append(p)
+	people = all
+	return true
+
+## Who can be got: not here yet, or here from an older zip.
+func waiting() -> Array:
+	return people.filter(func(p: Dictionary) -> bool: return not _here(p.name) or newer(p))
+
+func newer(p: Dictionary) -> bool:
+	return _here(p.name) and _got.has(p.name) and _got[p.name] != p.sha256
+
+func _here(who: String) -> bool:
+	return desk._any_style(desk._key(who, 2)) != ""
+
+static func mb(bytes: float) -> String:
+	return "%d MB" % maxi(1, roundi(bytes / 1e6))
+
+# ---- getting them
+
+func want(who: String, come := true) -> void:
+	if who == now or who in queue:
+		return
+	queue.append(who)
+	if come:
+		_coming.append(who)
+	desk.far_moved()
+	if not _running:
+		_run()
+
+func want_all() -> void:
+	for p: Dictionary in waiting():
+		want(p.name, false)
+
+func _run() -> void:
+	_running = true
+	var came := 0
+	while not queue.is_empty():
+		now = queue.pop_front()
+		part = 0.0
+		desk.far_moved()
+		var who := now
+		var wrong := await _bring(people.filter(func(p: Dictionary) -> bool: return p.name == who)[0])
+		now = ""
+		if wrong != "":
+			queue.clear()
+			_coming.clear()
+			desk.far_changed()
+			desk.tell(wrong, 7)
+			break
+		desk.far_changed()
+		if who in _coming and desk.can_come():
+			desk.tell("")
+			await desk.add(desk._any_style(desk._key(who, 2)))
+		else:
+			came += 1
+		if came > 0 and queue.is_empty():
+			desk.tell("%s is ready. Tap to bring them in." % who if came == 1 else "%d characters are ready. Tap somebody." % came, 5)
+		_coming.erase(who)
+	_running = false
+
+## One zip: fetched, checked, taken in file by file. What went wrong, or "".
+func _bring(p: Dictionary) -> String:
+	var wrong := await file(from + "download/characters/" + str(p.zip).get_file(), PART, p.size, p.sha256, func(x: float) -> void:
+		part = x
+		desk.far_moved())
+	if wrong != "":
+		return wrong
+	var z := ZIPReader.new()
+	if z.open(PART) != OK:
+		return "%s didn't arrive whole. Tap to try again." % p.name
+	for f: Dictionary in p.files:
+		while desk._busy or is_instance_valid(desk._import) or is_instance_valid(desk._clone):
+			await get_tree().process_frame
+		var out := FileAccess.open(ONE, FileAccess.WRITE)
+		var whole := out != null and out.store_buffer(z.read_file(f.name))
+		if out:
+			out.close()
+		desk._busy = true
+		whole = whole and await desk.take_in(ONE)
+		desk._busy = false
+		if not whole:
+			wrong = "%s doesn't fit. Is there room left on this device?" % p.name
+			break
+	z.close()
+	for f: String in [PART, ONE]:
+		if FileAccess.file_exists(f):
+			DirAccess.remove_absolute(f)
+	if wrong == "":
+		_got[p.name] = p.sha256
+		var g := FileAccess.open(GOT, FileAccess.WRITE)
+		if g:
+			g.store_var(_got)
+	return wrong
+
+# ---- the internet
+
+## A small text, or "" when it can't be had.
+func text(url: String) -> String:
+	var r := HTTPRequest.new()
+	r.timeout = 15
+	r.body_size_limit = 4_000_000
+	add_child(r)
+	var t := ""
+	if r.request(url) == OK:
+		var a: Array = await r.request_completed
+		if a[0] == HTTPRequest.RESULT_SUCCESS and a[1] == 200:
+			t = (a[3] as PackedByteArray).get_string_from_utf8()
+	r.queue_free()
+	return t
+
+## A big file, checked. What went wrong, or "". `moved` hears how much is here; when it answers true, that's enough.
+func file(url: String, to: String, size: int, sha: String, moved: Callable) -> String:
+	var r := HTTPRequest.new()
+	r.use_threads = true
+	r.download_chunk_size = 1 << 17
+	r.download_file = to
+	add_child(r)
+	var done := []
+	r.request_completed.connect(func(result: int, code: int, _h: PackedStringArray, _b: PackedByteArray) -> void: done.assign([result, code]))
+	var wrong := "" if r.request(url) == OK else "No internet? Try again in a moment."
+	var had := 0
+	var since := Time.get_ticks_msec()
+	while wrong == "" and done.is_empty():
+		await get_tree().create_timer(0.1).timeout
+		var n := r.get_downloaded_bytes()
+		if n != had:
+			had = n
+			since = Time.get_ticks_msec()
+		elif Time.get_ticks_msec() - since > QUIET * 1000:
+			wrong = "The download stopped. Try again in a moment."
+		if moved.call(clampf(float(n) / maxi(1, size), 0, 1)) == true:
+			wrong = "Stopped."
+	if done.is_empty():
+		r.cancel_request()
+	elif done[0] == HTTPRequest.RESULT_DOWNLOAD_FILE_WRITE_ERROR or done[0] == HTTPRequest.RESULT_DOWNLOAD_FILE_CANT_OPEN:
+		wrong = "It doesn't fit. Is there room left on this device?"
+	elif done[0] != HTTPRequest.RESULT_SUCCESS:
+		wrong = "No internet? Try again in a moment."
+	elif done[1] != 200:
+		wrong = "It can't be had right now. Try again later."
+	elif FileAccess.get_sha256(to) != sha:
+		wrong = "It didn't arrive whole. Try again."
+	r.queue_free()
+	if wrong != "" and FileAccess.file_exists(to):
+		DirAccess.remove_absolute(to)
+	return wrong

@@ -8,8 +8,13 @@ A small app for making comic panels and comic pages with little clay-style chara
 - Clone a character: new colors, a new name.
 - Put saved panels together on a comic page, with many layouts and frame edges.
 
+## Get it
+On an Android phone or tablet, open [the newest version](https://github.com/ronmurphy/PanelMaker/releases/latest) and tap `PanelMaker.apk`. Android asks whether the browser may install apps: that is a setting for a grown-up. After that the app tells you itself when there is a newer version.
+
 ## The characters
-The app has no characters inside it. They are separate `.glb` files made for Panel Maker: get them from [the characters release](https://github.com/ronmurphy/PanelMaker/releases/tag/characters), unzip them into a folder, and use **Import a folder** in the app to bring them in.
+The app has no characters inside it. On the first start it shows who there is: tap a face, and they are downloaded and walk in. They come from [the characters release](https://github.com/ronmurphy/PanelMaker/releases/tag/characters), and can also be unzipped by hand and brought in with **Import a folder**. For grown-ups: the zombie has a torn shirt with a few ribs showing.
+
+The app sends nothing about you anywhere. It reads two small lists from this page when it opens, and downloads what you tap.
 
 ## Run it
     godot --path app

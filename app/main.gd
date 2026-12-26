@@ -61,6 +61,9 @@ var _switch_back := Panel.new()
 var _goes_to := {}  ## the page and frame a panel was opened from
 var _open := VBoxContainer.new()  ## nobody is known yet: a file or a folder
 var _import: Import  ## the question while a folder comes in
+var web: Web  ## characters that can be had from the internet
+var _hello := Label.new()  ## nobody is known yet, but there are faces to tap
+var _own_files := false  ## the first start: somebody has files of their own
 var _words: TextEdit
 var _keys := 0.0
 var _busy := false
@@ -113,7 +116,17 @@ func _ready() -> void:
 	add_child(_row)
 	_open.add_child(_button("Open hero files", pick_hero, true))
 	_open.add_child(_button("Import a folder", pick_folder, true))
+	var retry := _button("Get characters", func() -> void: web.look())
+	retry.name = "Retry"
+	_open.add_child(retry)
 	add_child(_open)
+	_hello.add_theme_stylebox_override("normal", _flat(BAR, 22, 14))
+	_hello.add_theme_font_size_override("font_size", 18)
+	_hello.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_hello.mouse_filter = MOUSE_FILTER_IGNORE
+	add_child(_hello)
+	web = Web.new(self)
+	add_child(web)
 	_toast.add_theme_stylebox_override("normal", _flat(DARK, 20, 12))
 	_toast.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_toast.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -123,7 +136,7 @@ func _ready() -> void:
 	stage.grabbed.connect(remember)
 	resized.connect(_arrange)
 	_arrange()
-	show_tab("Pose")
+	show_tab("Pose" if _known() or not web.here() else "Add")
 	var last := ""
 	for a in OS.get_cmdline_user_args():
 		if a.ends_with(".glb") and not "=" in a:
@@ -133,6 +146,8 @@ func _ready() -> void:
 	else:
 		await _come_back()
 	_awake = true
+	web.look()
+	Update.look(self)
 
 func _process(_d: float) -> void:
 	if not DisplayServer.has_feature(DisplayServer.FEATURE_VIRTUAL_KEYBOARD):
@@ -221,8 +236,15 @@ func _arrange() -> void:
 		_put(_save, r.end.x - tray - 10, r.end.y - 60, tray, 50)
 	_faces()
 	var c := stage.get_rect().get_center()
-	_put(_open, c.x - 90, c.y - 48, 180, 96)
-	_open.visible = stage.hero == null and not _busy and not paging and _known().is_empty()
+	var fresh := stage.hero == null and not _busy and not paging and _known().is_empty()
+	_open.get_node("Retry").visible = web.on
+	var high := _open.get_combined_minimum_size().y
+	_put(_open, c.x - 90, c.y - high / 2, 180, high)
+	_open.visible = fresh and not web.here() and not web.looking
+	_hello.text = "Nobody is here yet!\nTap a face to get somebody" if web.here() else "Looking for characters..."
+	_hello.size = Vector2.ZERO
+	_put(_hello, c.x - _hello.get_combined_minimum_size().x / 2, c.y - _hello.get_combined_minimum_size().y / 2, 0, 0)
+	_hello.visible = fresh and (web.here() or web.looking)
 	_place_toast()
 
 func _put(n: Control, x: float, y: float, w: float, h: float) -> void:
@@ -295,7 +317,7 @@ func show_tab(t: String) -> void:
 		pages.fill(t)
 	else:
 		_faces()
-	var nobody := stage.people.is_empty() and not _known().is_empty()
+	var nobody := stage.people.is_empty() and (not _known().is_empty() or web.here())
 	if nobody and making == "Panel" and t in ["Pose", "Face", "Words", "Move"]:
 		_head("Nobody is in this scene")
 		_list.add_child(_button("Add someone", show_tab.bind("Add")))
@@ -389,8 +411,18 @@ func _bring_in() -> void:
 	if _clones != "":
 		_clones_here(full)
 		return
+	if _known().is_empty() and not web.waiting().is_empty():
+		var first := GridContainer.new()
+		first.name = "Files"
+		for b: Button in [_get_all(), _button("I have files", func() -> void: _own_files = not _own_files; show_tab.call_deferred("Add"))]:
+			b.clip_text = true
+			first.add_child(b)
+		_list.add_child(first)
+		if not _own_files:
+			_far()
+			return
 	var g := GridContainer.new()
-	g.name = "Files"
+	g.name = "Files" if _known() or web.waiting().is_empty() else "Files2"
 	for b: Button in [_button("Open files", pick_hero), _button("Import a folder", pick_folder)]:
 		b.clip_text = true
 		g.add_child(b)
@@ -414,6 +446,71 @@ func _bring_in() -> void:
 			for b: Button in _list.get_node("Grid").get_children():
 				b.disabled = true
 				b.modulate.a = 0.45
+		if not web.waiting().is_empty():
+			_head("More to get")
+			_list.add_child(_get_all())
+	_far()
+
+func _get_all() -> Button:
+	var all := web.waiting()
+	var b := _button("Get all (%s)" % Web.mb(all.reduce(func(sum: float, p: Dictionary) -> float: return sum + p.size, 0.0)), web.want_all, true)
+	b.name = "All"
+	return b
+
+## Who can be had from the internet: gray, with their size. A tap gets them, and they walk in.
+func _far() -> void:
+	if web.waiting().is_empty():
+		return
+	var g := GridContainer.new()
+	g.name = "Far"
+	for p: Dictionary in web.waiting():
+		var b := _button(p.name, web.want.bind(p.name))
+		b.expand_icon = true
+		b.icon = web.faces[p.name][1]
+		b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		b.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
+		b.clip_text = true
+		b.set_meta("picture", true)
+		for s in ["normal", "hover", "pressed", "hover_pressed"]:
+			b.add_theme_stylebox_override(s, _flat(CARD, 12, 5))
+		b.add_theme_color_override("font_pressed_color", INK)
+		var over := Control.new()
+		over.name = "Over"
+		over.mouse_filter = MOUSE_FILTER_IGNORE
+		over.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
+		over.add_to_group("far")
+		over.draw.connect(func() -> void:
+			var bottom := over.size.y - 34
+			b.icon = web.faces[p.name][0 if web.now == p.name else 1]
+			if web.now == p.name:
+				over.draw_style_box(_flat(DARK, 5, 0), Rect2(12, bottom - 12, over.size.x - 24, 10))
+				over.draw_style_box(_flat(GOLD, 5, 0), Rect2(12, bottom - 12, maxf(10, (over.size.x - 24) * web.part), 10))
+				return
+			var t: String = "Waiting" if p.name in web.queue else ("New, " if web.newer(p) else "") + Web.mb(p.size)
+			var f := over.get_theme_default_font()
+			var w := f.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x + 16
+			over.draw_style_box(_flat(GOLD, 11, 0), Rect2(over.size.x - w - 8, bottom - 22, w, 22))
+			over.draw_string(f, Vector2(over.size.x - w, bottom - 7), t, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, DARK))
+		b.add_child(over)
+		g.add_child(b)
+	_list.add_child(g)
+
+func far_moved() -> void:
+	get_tree().call_group("far", "queue_redraw")
+
+## Another list, or somebody arrived.
+func far_changed() -> void:
+	_arrange()
+	if making != "Panel" or _busy:
+		return
+	if tab == "Add":
+		show_tab("Add")
+	elif _awake and stage.people.is_empty() and _known().is_empty() and web.here():
+		show_tab("Add")
+
+## Somebody just got from the internet may walk in: nothing else was begun meanwhile.
+func can_come() -> bool:
+	return tab == "Add" and making == "Panel" and not _busy and stage.people.size() < Stage.MOST and not is_instance_valid(_import) and not is_instance_valid(_clone)
 
 ## A hero with clones has a small down arrow on their card.
 func _arrow(card: Button, body: String) -> void:
@@ -657,7 +754,7 @@ func _who() -> Stage.Person:
 const CELL := Vector2(56, 64)
 
 func _row_high(wide: float) -> float:
-	if stage.people.is_empty() and _known().is_empty():
+	if stage.people.is_empty() and _known().is_empty() and not web.here():
 		return 0.0
 	var on_a_line := maxi(1, int(wide / minf(CELL.x, wide / 5)))  # five to a line in the narrowest tray
 	return ceilf((stage.people.size() + 2.0) / on_a_line) * CELL.y
@@ -695,7 +792,7 @@ func _faces() -> void:
 	for c in _row.get_children():
 		_row.remove_child(c)
 		c.queue_free()
-	if stage.people.is_empty() and _known().is_empty():
+	if stage.people.is_empty() and _known().is_empty() and not web.here():
 		return
 	var names := _names()
 	for i in names.size():

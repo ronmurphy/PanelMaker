@@ -1,5 +1,6 @@
 # Builds the Android app. Every push to main: a build to try, under the run's Artifacts (kept 14 days).
-# A tag like v0.2.0: the same, and PanelMaker.apk goes on the Releases page.
+# A tag like v0.2.0: the same, and PanelMaker.apk goes on the Releases page,
+# with version.json, which the app reads to tell that there is a newer one. NEWS.txt says in a line what is new.
 # Signing: with the secret KEYSTORE_B64 (a debug keystore, base64) new versions install over old ones.
 # Without it the key is made up for that one build, so it can't update an installed app, and no release is made.
 name: Build
@@ -69,13 +70,21 @@ jobs:
           "$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner" verify --print-certs build/PanelMaker.apk | grep SHA-256
           unzip -l build/PanelMaker.apk | grep -q libgodot_android.so
           ls -la build; echo "Key: $KEY" >> "$GITHUB_STEP_SUMMARY"
+      - name: The version, for the app's own check
+        run: |
+          V=$(sed -n 's/^config\/version="\(.*\)"/\1/p' app/project.godot); IFS=. read -r A B C <<< "$V"
+          N=$((A * 10000 + B * 100 + C)); BAD=0
+          [ "$(grep -c "^version/name=\"$V\"" app/export_presets.cfg)" = 2 ] && [ "$(grep -c "^version/code=$N$" app/export_presets.cfg)" = 2 ] || { echo "::error::export_presets.cfg should say version $V, code $N"; BAD=1; }
+          case "$GITHUB_REF" in refs/tags/v*) [ "$GITHUB_REF_NAME" = "v$V" ] || { echo "::error::The tag is $GITHUB_REF_NAME, the app says $V"; BAD=1; };; esac
+          jq -n --arg v "$V" --argjson s "$(stat -c %s build/PanelMaker.apk)" --arg h "$(sha256sum build/PanelMaker.apk | cut -d' ' -f1)" --arg n "$(cat NEWS.txt)" '{version: $v, size: $s, sha256: $h, notes: $n}' | tee build/version.json
+          exit $BAD
       - name: A release needs the kept key
         if: startsWith(github.ref, 'refs/tags/v') && env.KEY != 'kept'
         run: echo "::error::No KEYSTORE_B64 secret, so this build could not update an installed app"; exit 1
       - uses: actions/upload-artifact@v7
         with:
           name: PanelMaker-apk
-          path: build/PanelMaker.apk
+          path: build/
           retention-days: 14
   release:
     if: startsWith(github.ref, 'refs/tags/v')
@@ -89,4 +98,5 @@ jobs:
           name: PanelMaker-apk
       - env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" PanelMaker.apk --repo "$GITHUB_REPOSITORY" --title "Panel Maker $GITHUB_REF_NAME" --notes "For Android phones and tablets. The characters are in the release called Characters."
+        run: |
+          gh release create "$GITHUB_REF_NAME" PanelMaker.apk version.json --latest --repo "$GITHUB_REPOSITORY" --title "Panel Maker $GITHUB_REF_NAME" --notes "$(jq -r .notes version.json) For Android phones and tablets: tap PanelMaker.apk below. The characters come from inside the app."
