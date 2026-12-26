@@ -105,7 +105,7 @@ func _allowed() -> bool:
 		return true
 	var app: JavaObject = Engine.get_singleton("AndroidRuntime").getApplicationContext()
 	var yes: Variant = app.getPackageManager().canRequestPackageInstalls()  # not there before Android 8
-	return JavaClassWrapper.get_exception() != null or yes == true
+	return JavaClassWrapper.get_exception() != null or (yes != null and int(yes) != 0)  # Godot gives a number here
 
 func later() -> void:
 	var f := FileAccess.open(LATER, FileAccess.WRITE)
