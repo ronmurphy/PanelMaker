@@ -1,0 +1,4 @@
+.godot/
+*.glb
+# a set shows nobody: it may go with the app
+!sets/*.glb

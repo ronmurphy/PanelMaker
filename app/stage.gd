@@ -1,0 +1,538 @@
+class_name Stage
+extends TextureRect
+## The panel: the place, the people with their balloons, and the camera, drawn into a picture of its own size.
+## What is seen here is what gets saved. It draws only when something changes.
+
+signal tapped(what: String, other: bool)  ## "hero" or "words"
+signal grabbed  ## a finger starts to change something (time to remember the state before)
+signal pinched_or_dragged  ## the camera or the balloon moved
+
+## The places a panel can happen in: a file in sets/ (workshop/src/street_glb.py makes them) and the light that belongs to it.
+## sun: where from (degrees), colour, strength. back: the light from behind that draws the hero's edge. lamps: place, colour, strength, reach.
+const PLACES := {
+	"Archway": {file = "street", sky = "4a5fa0", soft = ["bdccff", 0.42], sun = [-44, 28, "fff2e0", 0.60], back = [165, "ffffff", 0.16],
+		lamps = [[-1.55, 1.6, -1.2, "ff9e47", 1.1, 2.6], [1.55, 1.6, -1.2, "ff9e47", 1.1, 2.6]]},
+	"Dusk": {file = "dusk", sky = "8a3040", soft = ["d9a8b4", 0.40], sun = [-34, 34, "ffdcc0", 0.60], back = [150, "ff6a50", 0.45],
+		lamps = [[-1.55, 1.6, -1.4, "ff8a3c", 1.3, 2.8], [1.55, 1.6, -1.4, "ff8a3c", 1.3, 2.8]]},
+	"Hills": {file = "hills", day = true, sky = "e9b04c", soft = ["d6e0ff", 0.36], sun = [-46, 32, "fff0d8", 0.66], back = [165, "ffffff", 0.16], lamps = []},
+	"Village": {file = "village", sky = "34498f", soft = ["b4c6ff", 0.40], sun = [-42, 30, "ffeeda", 0.50], back = [160, "a8c0ff", 0.30],
+		lamps = [[-1.9, 0.9, -2.2, "ffa850", 0.9, 1.8], [2.1, 0.9, -2.3, "ffa850", 0.9, 1.8], [0.62, 0.9, -0.55, "ffc070", 0.5, 1.3]]}}
+const AS_MADE := "Original"  ## the place's own light
+## The lights a panel can have instead of the place's own, in the same words. keep: how much of the place's own lamps stays.
+## win: the colour of the windows: glass by day, a lamp behind it by night. people: a little light only the people get, so that
+## their faces can be read in the dark: colour, strength.
+## up: what hangs in the sky, "sun" (only a place with day = true has one), "moon" or "" for nothing.
+const LIGHTS := {
+	"Daylight": {sky = "8fc9f0", soft = ["e8f1ff", 0.44], sun = [-48, 30, "fff6e4", 0.78], back = [165, "ffffff", 0.20], keep = 0.0, up = "sun", win = "54758c"},
+	"Desert": {sky = "f2cf92", soft = ["ffe6c0", 0.38], sun = [-62, 24, "ffdf9c", 0.95], back = [165, "ffd9a0", 0.30], keep = 0.0, up = "sun", win = "75624c"},
+	"Shady": {sky = "8fb0a8", soft = ["c4dcd8", 0.50], sun = [-60, 20, "e6f2dc", 0.16], back = [165, "d8f0e0", 0.14], keep = 0.0, up = "", win = "475c5a"},
+	"Overcast": {sky = "a9b1ba", soft = ["dfe5ec", 0.62], sun = [-70, 10, "ffffff", 0.12], back = [165, "ffffff", 0.08], keep = 0.3, up = "", win = "b98a58"},
+	"Dim": {sky = "3b4150", soft = ["b4bccc", 0.24], sun = [-44, 28, "e8e4dc", 0.22], back = [165, "c8d4ff", 0.12], keep = 0.5, up = "", win = "cf883e"},
+	"Sunset": {sky = "ee8450", soft = ["c8a0c4", 0.36], sun = [-18, 58, "ffa458", 0.88], back = [-150, "ff7448", 0.45], keep = 0.8, up = "sun", win = "ffbe6a"},
+	"Night time": {sky = "131a38", soft = ["5a70bc", 0.36], sun = [-44, 28, "8ea4ff", 0.16], back = [160, "6a86ff", 0.28], keep = 1.0, up = "moon", win = "d98a38", people = ["c4d0ff", 0.55]},
+	"Moonlight": {sky = "20336a", soft = ["6480cc", 0.32], sun = [-48, -42, "cfe0ff", 0.62], back = [150, "a8c4ff", 0.50], keep = 0.5, up = "moon", win = "d08c44"},
+	"Dark cave": {sky = "08080c", soft = ["6474a0", 0.12], sun = [-76, 12, "b4c8ec", 0.30], back = [165, "7090d0", 0.18], keep = 0.35, up = "", win = "84501f", people = ["d0dcff", 0.50]},
+	"Campfire": {sky = "10132a", soft = ["5464a8", 0.20], sun = [-44, 28, "8ea4ff", 0.05], back = [160, "5876ff", 0.25], keep = 0.4, up = "moon", win = "b0642a",
+		lamps = [[0.15, 0.30, 1.05, "ff8a38", 2.6, 3.4]]},
+	"Evil": {sky = "1c1030", soft = ["6c4a98", 0.30], sun = [-44, 28, "9a7aff", 0.10], back = [160, "b444ff", 0.75], keep = 0.3, up = "moon", win = "86d84a",
+		lamps = [[0.0, 0.15, 1.10, "62f048", 1.9, 3.2]]},
+	"Boss fight": {sky = "3c0a12", soft = ["904c60", 0.26], sun = [-22, 56, "ffb488", 0.55], back = [-155, "ff2c1c", 1.0], keep = 0.8, up = "moon", win = "ff5e2c"}}
+const WINDOW := Color(1.0, 0.48, 0.05)  ## as the sets have it
+const FAR := -5.0  ## what shines behind this and isn't a window is a hill or a castle
+const SAVE_WIDTH := 2048
+const TAP := 10.0  ## a finger that moves less than this meant to tap
+
+var vp := SubViewport.new()
+var cam := Camera3D.new()
+## Somebody in the panel.
+class Person extends RefCounted:
+	var key := ""  ## the hero file's name
+	var hero: Hero
+	var balloon := Balloon.new()
+	var pose := ""
+	var mood := ""  ## a face picked by hand, or "" for the pose's own
+	var spot := Vector2.ZERO  ## where they stand: across, and towards the camera
+	var turn := 0.0  ## degrees; 0 looks at the reader
+
+const MOST := 6
+const SPOTS := Rect2(-1.15, -0.8, 2.3, 1.4)  ## where one can stand
+var people: Array[Person] = []
+var chosen := 0
+var hero: Hero:  ## the chosen one's
+	get: return people[chosen].hero if chosen < people.size() else null
+var balloon: Balloon:
+	get: return people[chosen].balloon if chosen < people.size() else _none
+var _none := Balloon.new()
+var _ring := Control.new()  ## under the chosen one's feet; never in the saved picture
+var place := "Archway"  ## one of PLACES
+var lit := AS_MADE  ## or one of LIGHTS; it stays when the place changes
+var _ground: Node3D  ## the set
+var _lights: Node3D  ## and its light
+var _flat := []  ## [material, its colour as made] of the windows and the far hills
+var _trying := 0  ## counts up, so that a round of light pictures that isn't wanted any more stops
+var _is_trying := false  ## the light in the scene is now and then another one; nothing on the page may be drawn with it
+var pixels := 1.0  ## screen pixels to one unit of the page
+var view := {}  ## side, up (degrees), far, at (what it looks at)
+var _fingers := {}  ## index -> place
+var _down := Vector2.ZERO
+var _mode := ""  ## "", "maybe" (tap or drag), "camera", "balloon", "two"
+var _hit := ""
+var _hit_who := 0
+var _saving := false
+
+func _init() -> void:
+	expand_mode = EXPAND_IGNORE_SIZE
+	stretch_mode = STRETCH_SCALE
+	mouse_filter = MOUSE_FILTER_STOP
+
+func _ready() -> void:
+	vp.own_world_3d = true
+	vp.msaa_3d = Viewport.MSAA_4X
+	vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	vp.gui_disable_input = true
+	add_child(vp)
+	go(place)
+	cam.fov = 28
+	vp.add_child(cam)
+	add_child(_none)
+	_none.visible = false
+	_ring.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
+	_ring.mouse_filter = MOUSE_FILTER_IGNORE
+	_ring.draw.connect(_draw_ring)
+	add_child(_ring)
+	texture = vp.get_texture()
+	resized.connect(_fit)
+	look(front())
+	_fit()
+
+## Another place: the one before goes away. The light stays the one that was picked.
+func go(to: String) -> void:
+	if _ground:
+		vp.remove_child(_ground)
+		_ground.queue_free()
+	place = to
+	_flat.clear()
+	var p: Dictionary = PLACES[to]
+	_ground = Node3D.new()
+	vp.add_child(_ground)
+	var built: Node3D = (load("res://sets/%s.glb" % p.file) as PackedScene).instantiate()
+	_ground.add_child(built)
+	for m: MeshInstance3D in built.find_children("*", "MeshInstance3D", true, false):
+		var mat := m.mesh.surface_get_material(0) as BaseMaterial3D
+		mat.vertex_color_use_as_albedo = true
+		if m.name.begins_with("Glow"):
+			_split(m, mat)
+		if m.name.begins_with("Glow") or m.name.begins_with("Moon"):
+			mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		else:
+			mat.diffuse_mode = BaseMaterial3D.DIFFUSE_LAMBERT_WRAP
+			mat.metallic_specular = 0.25
+	relight(lit)
+
+## What shines is one mesh. Its windows and the far hills get a surface (and a flat colour) of their own, for the light to change;
+## flames, bulbs and snow stay as they are.
+func _split(m: MeshInstance3D, mat: BaseMaterial3D) -> void:
+	var a := m.mesh.surface_get_arrays(0)
+	var colours: PackedColorArray = a[Mesh.ARRAY_COLOR]
+	var at: PackedVector3Array = a[Mesh.ARRAY_VERTEX]
+	var index: PackedInt32Array = a[Mesh.ARRAY_INDEX]
+	var parts := {}  # colour, or "" for the rest -> its corners
+	for t in range(0, index.size(), 3):
+		var c := colours[index[t]]
+		var what: Variant = ""
+		if absf(c.r - WINDOW.r) + absf(c.g - WINDOW.g) + absf(c.b - WINDOW.b) < 0.06:
+			what = WINDOW
+		elif (m.transform * at[index[t]]).z < FAR and c.r < 0.6:
+			what = Color(snappedf(c.r, 0.01), snappedf(c.g, 0.01), snappedf(c.b, 0.01))
+		if not parts.has(what):
+			parts[what] = PackedInt32Array()
+		parts[what].append_array(index.slice(t, t + 3))
+	var made := ArrayMesh.new()
+	for what: Variant in parts:
+		a[Mesh.ARRAY_INDEX] = parts[what]
+		made.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a)
+		var its := mat
+		if what is Color:
+			its = StandardMaterial3D.new()
+			its.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			its.albedo_color = what
+			_flat.append([its, what])
+		made.surface_set_material(made.get_surface_count() - 1, its)
+	m.mesh = made
+
+## How bright a light is on something plain and white, in linear light.
+static func _on_white(l: Dictionary) -> Vector3:
+	var v := Vector3.ZERO
+	for x in [[l.soft[0], l.soft[1]], [l.sun[2], l.sun[3] * 0.7], [l.back[1], l.back[2] * 0.3]]:
+		var c := Color(x[0]).srgb_to_linear()
+		v += Vector3(c.r, c.g, c.b) * float(x[1])
+	return v
+
+## A far hill made for the light `from`, as `to` shows it: as much brighter or darker as the light is, and some of its sky, being far.
+static func _far_in(c: Color, from: Dictionary, to: Dictionary) -> Color:
+	var k := _on_white(to) / _on_white(from)
+	var b := c.srgb_to_linear()
+	return Color(minf(b.r * k.x, 1), minf(b.g * k.y, 1), minf(b.b * k.z, 1)).linear_to_srgb().lerp(Color(to.sky), 0.35)
+
+func relight(to: String) -> void:
+	stop_trying()
+	lit = to if LIGHTS.has(to) else AS_MADE
+	_shine(lit)
+	redraw()
+
+func _shine(name_: String) -> void:
+	if _lights:
+		vp.remove_child(_lights)
+		_lights.queue_free()
+	_lights = Node3D.new()
+	vp.add_child(_lights)
+	var p: Dictionary = PLACES[place]
+	var l: Dictionary = LIGHTS.get(name_, p)
+	light(_lights, Color(l.sky), l.soft, l.sun, l.back)
+	for a: Array in p.lamps:
+		_lamp(a, l.get("keep", 1.0))
+	if l != p:
+		for a: Array in l.get("lamps", []):
+			_lamp(a, 1.0)
+	if l.has("people"):
+		var d := DirectionalLight3D.new()
+		d.rotation_degrees = Vector3(-8, 8, 0)
+		d.light_color = Color(l.people[0])
+		d.light_energy = l.people[1]
+		d.light_cull_mask = 2  # the layer of the heroes
+		_lights.add_child(d)
+	for f: Array in _flat:
+		f[0].albedo_color = f[1] if l == p else Color(l.win) if f[1] == WINDOW else _far_in(f[1], p, l)
+	var moon := _ground.find_child("Moon", true, false) as MeshInstance3D
+	if moon:
+		var up: String = l.get("up", "own")
+		var day: bool = p.get("day", false)
+		moon.visible = up == "own" or up == "moon" or (up == "sun" and day)
+		var mat := moon.mesh.surface_get_material(0) as BaseMaterial3D
+		mat.vertex_color_use_as_albedo = not (up == "moon" and day)  # by night a place's sun is its moon
+		mat.albedo_color = Color("e9e4cf") if up == "moon" and day else Color.WHITE
+
+func _lamp(a: Array, keep: float) -> void:
+	if keep <= 0.0:
+		return
+	var o := OmniLight3D.new()
+	o.position = Vector3(a[0], a[1], a[2])
+	o.light_color = Color(a[3])
+	o.light_energy = a[4] * keep
+	o.omni_range = a[5]
+	_lights.add_child(o)
+
+static func sky_of(name_: String, at: String) -> Color:
+	return Color(LIGHTS.get(name_, PLACES[at]).sky)
+
+## This very scene, small, in each of these lights; got(name, picture) as each one is ready. The panel itself waits meanwhile.
+func try_lights(names: Array, got: Callable) -> void:
+	stop_trying()
+	if names.is_empty() or _saving:
+		return
+	var mine := _trying
+	_is_trying = true
+	OS.low_processor_usage_mode = false  # else no frame is drawn while nothing on the page changes
+	var v := SubViewport.new()
+	v.world_3d = vp.world_3d if not vp.own_world_3d else vp.find_world_3d()
+	v.size = Vector2i(288, 208)
+	v.msaa_3d = Viewport.MSAA_4X
+	v.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	add_child(v)
+	var c := Camera3D.new()
+	v.add_child(c)
+	c.global_transform = cam.global_transform
+	c.fov = rad_to_deg(2 * atan(tan(deg_to_rad(cam.fov * 0.5)) * maxf(1.0, size.x / size.y / (288.0 / 208.0))))  # nobody at the panel's sides is cut off
+	for n: String in names:
+		_shine(n)
+		v.render_target_update_mode = SubViewport.UPDATE_ONCE
+		await get_tree().process_frame
+		await RenderingServer.frame_post_draw
+		if mine != _trying:
+			break
+		got.call(n, ImageTexture.create_from_image(v.get_texture().get_image()))
+	v.queue_free()
+	if mine == _trying:
+		stop_trying()
+
+## The scene has its own light again.
+func stop_trying() -> void:
+	_trying += 1
+	if not _is_trying:
+		return
+	_is_trying = false
+	OS.low_processor_usage_mode = true
+	_shine(lit)
+	redraw()
+
+## Clay light, for the panel and for the small pictures.
+static func light(to: Node, sky: Color, soft := ["ccdbff", 0.34], sun := [-44, 28, "fff2e0", 0.60], back := [165, "ffffff", 0.16]) -> void:
+	var env := Environment.new()
+	env.background_mode = Environment.BG_COLOR
+	env.background_color = sky
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color(soft[0])
+	env.ambient_light_energy = soft[1]
+	env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
+	var we := WorldEnvironment.new()
+	we.environment = env
+	to.add_child(we)
+	for l in [[Vector3(sun[0], sun[1], 0), Color(sun[2]), sun[3], true], [Vector3(-14, -70, 0), Color(0.72, 0.84, 1), 0.12, false], [Vector3(-30, back[0], 0), Color(back[1]), back[2], false]]:
+		var d := DirectionalLight3D.new()
+		d.rotation_degrees = l[0]; d.light_color = l[1]; d.light_energy = l[2]; d.shadow_enabled = l[3]
+		d.directional_shadow_max_distance = 9.0
+		d.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
+		d.shadow_blur = 2.0
+		to.add_child(d)
+
+func _fit() -> void:
+	if _saving or size.x < 2 or size.y < 2:
+		return
+	vp.size = Vector2i((size * pixels).round())
+	redraw()
+
+func redraw() -> void:
+	_ring.queue_redraw()
+	for p in people:
+		p.balloon.queue_redraw()
+	if not _saving and not _is_trying:
+		vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+
+func bring(p: Person) -> void:
+	people.append(p)
+	vp.add_child(p.hero)
+	vp.add_child(p.balloon)
+	p.balloon.cam = cam
+	p.balloon.who = p.hero.mouth_place
+	stand(p, p.spot, p.turn)
+
+## The same person from a newer file.
+func swap(p: Person, h: Hero) -> void:
+	p.hero.queue_free()
+	p.hero = h
+	vp.add_child(h)
+	p.balloon.who = h.mouth_place
+	stand(p, p.spot, p.turn)
+
+func take_out(p: Person) -> void:
+	people.erase(p)
+	chosen = clampi(chosen, 0, maxi(0, people.size() - 1))
+	p.hero.queue_free()
+	p.balloon.queue_free()
+	redraw()
+
+func stand(p: Person, spot: Vector2, turn: float) -> void:
+	p.spot = spot.clamp(SPOTS.position, SPOTS.end)
+	p.turn = wrapf(turn, -180, 180)
+	p.hero.position = Vector3(p.spot.x, 0, p.spot.y)
+	p.hero.rotation_degrees.y = p.turn
+	redraw()
+
+## The camera steps back until everyone fits.
+func everyone() -> void:
+	if people.is_empty():
+		return
+	var a := INF
+	var b := -INF
+	for p in people:
+		a = minf(a, p.spot.x)
+		b = maxf(b, p.spot.x)
+	var wide := size.x / maxf(size.y, 1)
+	var cat := people.any(func(p: Person) -> bool: return p.hero.small)  # it sits in front, low in the picture
+	if people.all(func(p: Person) -> bool: return p.hero.small):
+		look({side = 6.0, up = 8.0, far = maxf(1.5, (b - a + 0.5) / wide / (2 * tan(deg_to_rad(cam.fov * 0.5))) + 0.2), at = Vector3((a + b) * 0.5, 0.24, people[0].spot.y)})
+		return
+	look({side = 6.0, up = 6.0, far = maxf(4.1 if cat else 3.7, (b - a + 1.15) / wide / (2 * tan(deg_to_rad(cam.fov * 0.5))) + 0.2), at = Vector3((a + b) * 0.5, 0.72 if cat else 0.80, 0)})
+
+func _draw_ring() -> void:
+	if people.size() < 2 or chosen >= people.size():
+		return
+	var pts := PackedVector2Array()
+	for i in 49:
+		var d := Vector2.from_angle(TAU * i / 48.0) * (0.16 if people[chosen].hero.small else 0.30)
+		var at := people[chosen].hero.position + Vector3(d.x, 0.01, d.y)
+		if cam.is_position_behind(at):
+			return
+		pts.append(cam.unproject_position(at) * size / Vector2(vp.size))
+	_ring.draw_polyline(pts, Color("f2b544"), 2.5, true)
+
+static func front() -> Dictionary:
+	return {side = 14.0, up = 5.0, far = 3.7, at = Vector3(0.22, 0.78, 0)}
+
+## The camera stays on the open side of the street: there is nothing built behind it.
+func look(v: Dictionary) -> void:
+	var at: Vector3 = v.at
+	view = {side = clampf(v.side, -34, 34), up = clampf(v.up, -4, 38), far = clampf(v.far, 1.1, 4.8),
+		at = at.clamp(Vector3(-0.9, 0.2, -0.6), Vector3(0.9, 1.5, 0.3))}
+	var a := deg_to_rad(view.side)
+	var b := deg_to_rad(view.up)
+	cam.position = view.at + Vector3(sin(a) * cos(b), sin(b), cos(a) * cos(b)) * view.far
+	cam.position.y = maxf(cam.position.y, 0.12)
+	cam.look_at_from_position(cam.position, view.at)
+	redraw()
+
+## The panel as a picture, 2048 wide, whatever the screen's size.
+func picture() -> Image:
+	return await _shoot(Vector2i(SAVE_WIDTH, roundi(SAVE_WIDTH * size.y / size.x)))
+
+const WIDER := 2.0  ## how much more of the place the wide picture shows, in the panel's heights
+
+## For a comic page: more of the place than the panel shows, square, without balloons, so that it fills a frame of any shape.
+func wide_picture() -> Image:
+	var before := cam.fov
+	cam.fov = rad_to_deg(2 * atan(WIDER * tan(deg_to_rad(before * 0.5))))
+	for p in people:
+		p.balloon.visible = false
+	var img := await _shoot(Vector2i(2560, 2560))
+	for p in people:
+		p.balloon.visible = true
+	cam.fov = before
+	img.convert(Image.FORMAT_RGB8)
+	redraw()
+	return img
+
+## What a page has to know of this panel. Its middle is 0,0 and its height 1.
+func for_page() -> Dictionary:
+	var half := Vector2(size.x / size.y, 1) * 0.5
+	var everyone_ := Rect2()
+	for i in people.size():
+		var r := hero_rect(i)
+		r = Rect2(r.position / size.y - half, r.size / size.y)
+		everyone_ = r if i == 0 else everyone_.merge(r)
+	var words := []
+	for p in people:
+		if p.balloon.text != "":
+			var mouth := p.hero.mouth_place()
+			var at := cam.unproject_position(mouth)
+			words.append({text = p.balloon.text, place = p.balloon._inside(p.balloon.place) * half * 2 - half, mouth = at / vp.size.y - half,
+				metre = cam.unproject_position(mouth + cam.global_basis.x).distance_to(at) / vp.size.y})
+	return {seen = Rect2(-WIDER / 2, -WIDER / 2, WIDER, WIDER), shape = size.x / size.y, people = everyone_, words = words,
+		who = ", ".join(people.map(func(p: Person) -> String: return p.hero.hero_name))}
+
+func _shoot(big: Vector2i) -> Image:
+	stop_trying()
+	_saving = true
+	OS.low_processor_usage_mode = false  # else no frame is drawn while nothing on the page changes
+	var before := vp.size
+	vp.size = big
+	for p in people:
+		p.balloon.queue_redraw()
+	vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	for i in 3:
+		await get_tree().process_frame
+	await RenderingServer.frame_post_draw
+	var img := vp.get_texture().get_image()
+	OS.low_processor_usage_mode = true
+	vp.size = before
+	_saving = false
+	_fit()
+	return img
+
+## Where somebody is in the panel, in units of the page.
+func hero_rect(who := chosen) -> Rect2:
+	if who >= people.size():
+		return Rect2()
+	var h := people[who].hero
+	var r := Rect2()
+	for b in ["Head", "LeftHand", "RightHand", "LeftFoot", "RightFoot", "Hips"]:
+		var p := cam.unproject_position(h.bone_place(b)) * size / Vector2(vp.size)
+		r = Rect2(p, Vector2.ZERO) if r == Rect2() else r.expand(p)
+	var head := absf(cam.unproject_position(h.bone_place("Head") + Vector3(0, 0.22 * minf(1, h.height / 0.84), 0)).y - cam.unproject_position(h.bone_place("Head")).y) * size.y / vp.size.y
+	return r.grow(head)
+
+func _at(p: Vector2) -> String:
+	for i in range(people.size() - 1, -1, -1):  # the last balloon lies on top
+		if people[i].balloon.holds(p * Vector2(vp.size) / size):
+			_hit_who = i
+			return "words"
+	var near := INF
+	for i in people.size():
+		var d := cam.global_position.distance_to(people[i].hero.position)
+		if hero_rect(i).has_point(p) and d < near:
+			near = d
+			_hit_who = i
+	return "hero" if near < INF else ""
+
+# On a touch screen the fingers come as touches; the mouse Android makes up from them is left out.
+func _gui_input(e: InputEvent) -> void:
+	if e is InputEventScreenTouch:
+		_finger(e.index, e.position, e.pressed)
+	elif e is InputEventScreenDrag:
+		_move(e.index, e.position)
+	elif e.device == InputEvent.DEVICE_ID_EMULATION:
+		return
+	elif e is InputEventMouseButton:
+		if e.button_index == MOUSE_BUTTON_LEFT:
+			_finger(0, e.position, e.pressed)
+		elif e.pressed and e.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
+			grabbed.emit()
+			_zoom(0.92 if e.button_index == MOUSE_BUTTON_WHEEL_UP else 1.0 / 0.92)
+	elif e is InputEventMouseMotion:
+		if e.button_mask & (MOUSE_BUTTON_MASK_RIGHT | MOUSE_BUTTON_MASK_MIDDLE):
+			_slide(e.relative)
+		elif _fingers.has(0):
+			_move(0, e.position)
+	else:
+		return
+	accept_event()
+
+func _finger(i: int, p: Vector2, down: bool) -> void:
+	if down:
+		_fingers[i] = p
+		if _fingers.size() == 1:
+			_down = p
+			_mode = "maybe"
+			_hit = _at(p)
+		elif _fingers.size() == 2:
+			if _mode == "maybe":
+				grabbed.emit()
+			_mode = "two"
+	else:
+		_fingers.erase(i)
+		if _mode == "maybe" and _hit != "":
+			var other := _hit_who != chosen
+			chosen = _hit_who
+			redraw()
+			tapped.emit(_hit, other)
+		if _fingers.is_empty():
+			_mode = ""
+		elif _mode != "two":
+			_mode = ""
+
+func _move(i: int, p: Vector2) -> void:
+	if not _fingers.has(i):
+		return
+	var old: Vector2 = _fingers[i]
+	if _mode == "maybe":
+		if p.distance_to(_down) < TAP:
+			return
+		grabbed.emit()
+		_mode = "balloon" if _hit == "words" else "camera"
+	if _mode == "two" and _fingers.size() == 2:
+		var other: Vector2 = _fingers[_fingers.keys().filter(func(k: int) -> bool: return k != i)[0]]
+		_zoom(maxf(old.distance_to(other), 20) / maxf(p.distance_to(other), 20))
+		_slide((p - old) * 0.5)
+	elif _mode == "camera":
+		var v := view.duplicate()
+		v.side -= (p.x - old.x) * 0.22
+		v.up += (p.y - old.y) * 0.16
+		look(v)
+	elif _mode == "balloon":
+		people[_hit_who].balloon.move((p - old) / size)
+		redraw()
+	_fingers[i] = p
+	pinched_or_dragged.emit()
+
+func _zoom(by: float) -> void:
+	var v := view.duplicate()
+	v.far *= by
+	look(v)
+	pinched_or_dragged.emit()
+
+func _slide(d: Vector2) -> void:
+	var one: float = 2.0 * view.far * tan(deg_to_rad(cam.fov * 0.5)) / size.y  # metres to one unit of the page
+	var v := view.duplicate()
+	v.at = view.at - cam.basis.x * d.x * one + cam.basis.y * d.y * one
+	look(v)
+	pinched_or_dragged.emit()

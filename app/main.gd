@@ -1,0 +1,1474 @@
+extends Control
+## Panel Maker's page. Upright phone: the panel on top, the choices under it, tabs at the bottom.
+## Tablet, PC or a phone on its side: tools left, the panel in the middle, the choices right.
+
+const BACK := Color("211c2b")
+const BAR := Color("2d2639")
+const CARD := Color("3b3349")
+const INK := Color("f6f0e6")
+const DIM := Color("b9afc6")
+const GOLD := Color("f2b544")
+const DARK := Color("1c1622")
+const RED := Color("b83a40")
+const TABS := ["Place", "Pose", "Face", "Camera", "Words"]
+const FACES := {  # eyes, brow, mouth
+	Calm = ["open", "up", "flat"], Happy = ["happy", "glad", "grin"], Angry = ["narrow", "angry", "frown"],
+	Shocked = ["wide", "up", "o"], Sad = ["down", "sad", "frown"], Asleep = ["shut", "normal", "flat"]}
+const VIEWS := {
+	# side, up, far, and what it looks at: across, high (a little beside him and over him: room for the words)
+	"Whole": [14, 5, 3.7, 0.22, 0.78], "Half": [14, 4, 2.5, 0.18, 0.92], "Close-up": [8, 3, 1.7, 0.12, 1.0],
+	"From below": [16, -4, 2.9, 0.18, 0.86], "From above": [14, 34, 3.5, 0.2, 0.72], "From the side": [-34, 5, 3.5, 0.2, 0.80]}
+const HEROES := "user://heroes"
+## A hero can have three bodies, each a file of its own. Every day keeps the plain name ("Goblin"), as before there were styles;
+## the others add a mark ("Goblin@1"). Person.key is that file's name, so saved panels, pages and undo remember the style.
+const STYLES := {1: "Joking", 2: "Every day", 3: "Boss fight"}
+const KEPT := "user://panel.dat"  ## the panel being made, so nothing is lost when the app closes
+
+var stage := Stage.new()
+var tab := "Pose"
+var pose: String:  ## the chosen one's
+	get: return _who().pose if _who() else ""
+	set(v): if _who(): _who().pose = v
+var mood: String:
+	get: return _who().mood if _who() else ""
+	set(v): if _who(): _who().mood = v
+var upright := true
+var pics := {}  ## a hero file's name -> {"pose:Stand", "face:Calm" -> picture}
+var small: Dictionary:  ## the chosen one's
+	get: return pics.get(_who().key, {}) if _who() else {}
+var _row := HFlowContainer.new()  ## everyone's face
+var _map: StageMap
+var _back: Array[Dictionary] = []
+var _lights_open := false  ## on the page Place: the lights to pick from, instead of the places
+var _light_pics := {}  ## the scene as it is now, small, in every light
+var _light_of := {}  ## the scene those pictures show
+var _here := false  ## on the page Add: who is in the scene, instead of who can come in
+var _clones := ""  ## on the page Add: whose clones are shown, instead of everybody
+var _clone: CloneMaker
+var _clone_shut := -1000
+var _awake := false  ## the kept panel is back; before that there is nothing to keep
+var _rail := Panel.new()
+var _tabs := {}
+var _undo: Button
+var _save: Button
+var _tray := ScrollContainer.new()
+var _list := VBoxContainer.new()
+var _toast := Label.new()
+var making := "Panel"  ## or "Page"
+var pages: Pages
+var _switch := {}  ## Panel | Page
+var _switch_back := Panel.new()
+var _goes_to := {}  ## the page and frame a panel was opened from
+var _open := VBoxContainer.new()  ## nobody is known yet: a file or a folder
+var _import: Import  ## the question while a folder comes in
+var _words: TextEdit
+var _keys := 0.0
+var _busy := false
+var _tray_w := 300.0
+
+func _ready() -> void:
+	OS.low_processor_usage_mode = true
+	get_tree().quit_on_go_back = false  # _notification decides
+	set_anchors_and_offsets_preset(PRESET_FULL_RECT)
+	get_window().content_scale_factor = _scale()
+	theme = _theme()
+	var bg := ColorRect.new()
+	bg.color = BACK
+	bg.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
+	add_child(bg)
+	_rail.add_theme_stylebox_override("panel", _flat(BAR, 0))
+	add_child(_rail)
+	stage.pixels = get_window().content_scale_factor
+	add_child(stage)
+	pages = Pages.new(self)
+	pages.view.visible = false
+	add_child(pages.view)
+	for t: String in TABS + Pages.TABS:
+		var b := _button(t, show_tab.bind(t))
+		b.toggle_mode = true
+		_tabs[t] = b
+		add_child(b)
+	_switch_back.add_theme_stylebox_override("panel", _flat(CARD))
+	add_child(_switch_back)
+	for t: String in ["Panel", "Page"]:
+		var b := _button(t, make.bind(t))
+		b.toggle_mode = true
+		b.set_pressed_no_signal(t == making)
+		b.add_theme_stylebox_override("normal", _flat(Color.TRANSPARENT))
+		b.clip_text = true
+		_switch[t] = b
+		add_child(b)
+	_undo = _button("Undo", undo)
+	add_child(_undo)
+	_save = _button("Save", save, true)
+	add_child(_save)
+	_tray.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_tray.scroll_deadzone = 10  # a tap that trembles is still a tap
+	add_child(_tray)
+	_list.size_flags_horizontal = SIZE_EXPAND_FILL
+	_list.add_theme_constant_override("separation", 10)
+	_tray.add_child(_list)
+	_row.add_theme_constant_override("h_separation", 0)
+	_row.add_theme_constant_override("v_separation", 0)
+	add_child(_row)
+	_open.add_child(_button("Open hero files", pick_hero, true))
+	_open.add_child(_button("Import a folder", pick_folder, true))
+	add_child(_open)
+	_toast.add_theme_stylebox_override("normal", _flat(DARK, 20, 12))
+	_toast.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_toast.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_toast.visible = false
+	add_child(_toast)
+	stage.tapped.connect(_tapped)
+	stage.grabbed.connect(remember)
+	resized.connect(_arrange)
+	_arrange()
+	show_tab("Pose")
+	var last := ""
+	for a in OS.get_cmdline_user_args():
+		if a.ends_with(".glb") and not "=" in a:
+			last = a
+	if last != "":
+		await open_hero(last)
+	else:
+		await _come_back()
+	_awake = true
+
+func _process(_d: float) -> void:
+	if not DisplayServer.has_feature(DisplayServer.FEATURE_VIRTUAL_KEYBOARD):
+		return
+	var k := DisplayServer.virtual_keyboard_get_height() / get_window().content_scale_factor
+	if not is_equal_approx(k, _keys):
+		_keys = k
+		_arrange()
+
+# ---- the page
+
+## One unit is the same size on every screen, about a sixth of a millimetre. "scale=3" after "--" plays a phone on the PC.
+func _scale() -> float:
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("scale="):
+			return float(a.trim_prefix("scale="))
+	if OS.has_feature("mobile"):
+		return maxf(1.0, DisplayServer.screen_get_dpi() / 160.0)
+	return maxf(1.0, DisplayServer.screen_get_scale())
+
+func _safe() -> Rect2:
+	var r := Rect2(Vector2.ZERO, size)
+	if OS.has_feature("mobile"):
+		var s := get_window().content_scale_factor
+		var a := DisplayServer.get_display_safe_area()
+		r = r.intersection(Rect2(Vector2(a.position) / s, Vector2(a.size) / s))
+	r.size.y = minf(r.size.y, size.y - _keys - r.position.y)
+	return r
+
+func _arrange() -> void:
+	if _undo == null or size.x < 2:
+		return
+	var r := _safe()
+	var typing := _keys > 0.0
+	upright = size.y > size.x and size.x < 600
+	for n: Control in [_rail, _undo, _save, _switch_back] + _switch.values():
+		n.visible = not typing
+	var paging := making == "Page"
+	var tabs: Array = Pages.TABS if paging else TABS
+	for t: String in _tabs:
+		_tabs[t].visible = t in tabs and not typing
+	stage.visible = not paging
+	pages.view.visible = paging
+	_row.visible = not typing and not paging
+	if upright:
+		var y := r.position.y + 8
+		_put_switch(r.position.x + 12, y, 144, 44)
+		_put(_undo, r.end.x - 172, y, 76, 44)
+		_put(_save, r.end.x - 88, y, 76, 44)
+		var foot := 0.0 if typing else 64.0
+		y += 0.0 if typing else 54.0
+		var row := 0.0 if typing or paging else _row_high(r.size.x - 24)
+		if paging:
+			var h := minf((r.size.x - 24) * Comic.HIGH, r.end.y - foot - y - 200)
+			_put(pages.view, r.get_center().x - h / Comic.HIGH / 2, y, h / Comic.HIGH, h)
+		var side := minf(r.size.x - 24, r.end.y - foot - y - (120.0 if typing else 226.0 + row))
+		side = maxf(side, 80)
+		_put(stage, r.position.x + (r.size.x - side) * 0.5, y, side, side)
+		if paging:
+			side = pages.view.size.y  # the choices start under the page
+		_put(_row, r.position.x + 12, y + side + 6, r.size.x - 24, row)
+		_put(_tray, r.position.x + 12, y + side + 10 + row, r.size.x - 24, maxf(40, r.end.y - foot - y - side - row - 14))
+		_put(_rail, 0, r.end.y - foot, size.x, size.y - r.end.y + foot)
+		var w := (r.size.x - 8) / tabs.size()
+		for i in tabs.size():
+			_put(_tabs[tabs[i]], r.position.x + 4 + w * i + 2, r.end.y - foot + 8, w - 4, 48)
+	else:
+		var rail := 0.0 if typing else 104.0
+		var tray := clampf(r.size.x * 0.24, 230, 320)
+		var h := minf(52, (r.size.y - 16) / 7 - 6)
+		_put_switch(r.position.x + 4, r.position.y + 8, 96, h)
+		_put(_rail, 0, 0, r.position.x + rail, size.y)
+		for i in tabs.size():
+			_put(_tabs[tabs[i]], r.position.x + 8, r.position.y + 8 + (i + 1) * (h + 6), 88, h)
+		_put(_undo, r.position.x + 8, r.end.y - 8 - h, 88, h)
+		var mid := Rect2(r.position.x + rail + 10, r.position.y + 10, r.size.x - rail - tray - 32, r.size.y - 20)
+		var s := mid.size
+		s.x = minf(s.x, s.y * 1.6)
+		s.y = minf(s.y, s.x * 1.25)
+		_put(stage, mid.position.x + (mid.size.x - s.x) * 0.5, mid.position.y + (mid.size.y - s.y) * 0.5, s.x, s.y)
+		var ph := minf(mid.size.y, mid.size.x * Comic.HIGH)
+		_put(pages.view, mid.get_center().x - ph / Comic.HIGH / 2, mid.get_center().y - ph / 2, ph / Comic.HIGH, ph)
+		var row := 0.0 if typing or paging else _row_high(tray)
+		_put(_row, r.end.x - tray - 10, r.position.y + 8, tray, row)
+		_put(_tray, r.end.x - tray - 10, r.position.y + 10 + row, tray, r.size.y - row - (20 if typing else 78))
+		_put(_save, r.end.x - tray - 10, r.end.y - 60, tray, 50)
+	_faces()
+	var c := stage.get_rect().get_center()
+	_put(_open, c.x - 90, c.y - 48, 180, 96)
+	_open.visible = stage.hero == null and not _busy and not paging and _known().is_empty()
+	_place_toast()
+
+func _put(n: Control, x: float, y: float, w: float, h: float) -> void:
+	if n == _tray:
+		_tray_w = w
+		_columns()  # first: what is in it would keep it from getting narrower
+	n.position = Vector2(x, y)
+	n.size = Vector2(w, h)
+
+func _put_switch(x: float, y: float, w: float, h: float) -> void:
+	_put(_switch_back, x, y, w, h)
+	for t: String in _switch:
+		_switch[t].add_theme_font_size_override("font_size", 15 if w > 100 else 13)
+		_put(_switch[t], x + (0.0 if t == "Panel" else w / 2), y, w / 2, h)
+
+## From making a panel to making a page, and back.
+func make(what: String) -> void:
+	for t: String in _switch:
+		_switch[t].set_pressed_no_signal(t == what)
+	if what == making or _busy:
+		_switch[making].set_pressed_no_signal(true)
+		_switch["Page" if making == "Panel" else "Panel"].set_pressed_no_signal(false)
+		return
+	keep()
+	making = what
+	if what == "Page":
+		pages.open()
+	_arrange()
+	can_undo()
+	show_tab(("Pictures" if Comic.kept_panels() else "Layout") if what == "Page" else "Pose")
+
+func can_undo() -> void:
+	_undo.disabled = (pages.back if making == "Page" else _back).is_empty()
+
+func _place_toast() -> void:
+	var p := pages.view.get_rect() if making == "Page" else stage.get_rect()
+	var w := minf(p.size.x - 20, 320)
+	_toast.custom_minimum_size.x = w
+	_toast.size = Vector2(w, 0)
+	_toast.position = Vector2(p.get_center().x - w * 0.5, p.end.y - _toast.get_combined_minimum_size().y - 12)
+
+func tell(t: String, seconds := 3.5) -> void:
+	_toast.text = t
+	_toast.visible = t != ""
+	_place_toast()
+	if t != "" and seconds > 0:
+		await get_tree().create_timer(seconds).timeout
+		if _toast.text == t:
+			_toast.visible = false
+
+# ---- the choices
+
+func show_tab(t: String) -> void:
+	if t != tab:
+		_tray.scroll_vertical = 0  # the same page again (something was picked) stays where it was
+		_here = false
+		_lights_open = false
+		_clones = ""
+	tab = t
+	for n: String in _tabs:
+		(_tabs[n] as Button).set_pressed_no_signal(n == t)
+	for c in _list.get_children():
+		_list.remove_child(c)
+		c.queue_free()
+	_words = null
+	_map = null
+	if not (_lights_open and making == "Panel"):
+		stage.stop_trying()
+	if making == "Page":
+		pages.fill(t)
+	else:
+		_faces()
+	var nobody := stage.people.is_empty() and not _known().is_empty()
+	if nobody and making == "Panel" and t in ["Pose", "Face", "Words", "Move"]:
+		_head("Nobody is in this scene")
+		_list.add_child(_button("Add someone", show_tab.bind("Add")))
+		_note("Or save it as it is: a picture of the place alone.")
+		return
+	match t if making == "Panel" else "":
+		"Place":
+			_list.add_child(_light_button())
+			if _lights_open:
+				_lights()
+			else:
+				_head("Pick a place")
+				_grid("place", Stage.PLACES.keys(), stage.place, set_place)
+		"Add":
+			_here = _here and not stage.people.is_empty()
+			if not stage.people.is_empty():
+				var halves := GridContainer.new()
+				for h: bool in [false, true]:
+					var b := _button("In this scene (%d)" % stage.people.size() if h else "Bring in", func() -> void: _here = h; show_tab.call_deferred("Add"))
+					b.toggle_mode = true
+					b.set_pressed_no_signal(h == _here)
+					b.clip_text = true
+					halves.add_child(b)
+				_list.add_child(halves)
+			if _here:
+				_everyone_here()
+			else:
+				_bring_in()
+		"Move":
+			_map = StageMap.new()
+			_map.stage = stage
+			_map.portrait = func(p: Stage.Person) -> Texture2D: return pics.get(p.key, {}).get("face:Calm")
+			_map.grabbed.connect(remember)
+			_map.changed.connect(_faces)
+			_list.add_child(_map)
+			var g := GridContainer.new()
+			g.name = "Grid"
+			for b: Button in [_button("Turn left", turn.bind(-30.0)), _button("Turn right", turn.bind(30.0)), _button("Take out", take_out)]:
+				b.size_flags_horizontal = SIZE_EXPAND_FILL
+				b.clip_text = true
+				g.add_child(b)
+			_list.add_child(g)
+			_note("From above. Drag a face to move them, or its arrow to turn them. The light part is what the camera sees.")
+		"Pose":
+			_styles()
+			_head("Pick a pose")
+			_grid("pose", Array(stage.hero.poses()) if stage.hero else [], pose, set_pose)
+		"Face":
+			_head("Pick a face")
+			_grid("face", _moods(stage.hero).keys() if stage.hero else [], mood, set_face)
+		"Camera":
+			_head("Camera")
+			if stage.people.size() > 1:
+				_list.add_child(_button("Everyone", func() -> void: remember(); stage.everyone()))
+			var g := GridContainer.new()
+			g.name = "Grid"
+			for v: String in VIEWS:
+				var b := _button(v, set_view.bind(v))
+				b.size_flags_horizontal = SIZE_EXPAND_FILL
+				g.add_child(b)
+			_list.add_child(g)
+			_note("On the picture: drag to turn, pinch to zoom, two fingers to slide." if DisplayServer.is_touchscreen_available()
+				else "On the picture: drag to turn, wheel to zoom, right button to slide.")
+		"Words":
+			_head("What does %s say?" % (stage.hero.hero_name if stage.hero else "the hero"))
+			_words = TextEdit.new()
+			_words.text = stage.balloon.text
+			_words.placeholder_text = "Type here"
+			_words.custom_minimum_size.y = 84
+			_words.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
+			_words.focus_entered.connect(remember)
+			_words.text_changed.connect(func() -> void:
+				if stage.balloon.text == "" and stage.people.size() > 1:
+					_over_head()
+				stage.balloon.text = _words.text.strip_edges()
+				stage.redraw())
+			_list.add_child(_words)
+			_note("Drag the balloon to move it. Leave this empty for no balloon.")
+	_columns()
+	for b: Button in _list.find_children("*", "Button", true, false):
+		b.mouse_filter = MOUSE_FILTER_PASS  # a thumb that starts on a button can still scroll
+
+func _bring_in() -> void:
+	if stage.people.is_empty():
+		_head("Who comes in?")
+	var full := stage.people.size() >= Stage.MOST
+	if full:
+		_note("The panel is full: %d is the most. Take someone out first." % Stage.MOST)
+	if _clones != "" and Paint.clones_of(_clones).is_empty():
+		_clones = ""
+	if _clones != "":
+		_clones_here(full)
+		return
+	var g := GridContainer.new()
+	g.name = "Files"
+	for b: Button in [_button("Open files", pick_hero), _button("Import a folder", pick_folder)]:
+		b.clip_text = true
+		g.add_child(b)
+	_list.add_child(g)
+	var last := Import.last()
+	if not last.is_empty():
+		var again := _button("Scan again: " + last.name, scan.bind(last.folder))
+		again.name = "Again"
+		again.clip_text = true
+		again.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		_list.add_child(again)
+	if not _known().is_empty():  # everybody opened once stays here to pick from, also when the panel is full
+		var clone := _button("Clone", open_clone)
+		clone.name = "Clone"
+		_list.add_child(clone)
+		_grid("who", _known(), "", add)
+		for i in _known().size():
+			if not Paint.clones_of(_body(_known()[i])).is_empty():
+				_arrow(_list.get_node("Grid").get_child(i), _body(_known()[i]))
+		if full:
+			for b: Button in _list.get_node("Grid").get_children():
+				b.disabled = true
+				b.modulate.a = 0.45
+
+## A hero with clones has a small down arrow on their card.
+func _arrow(card: Button, body: String) -> void:
+	var b := Button.new()
+	b.name = "Arrow"
+	b.focus_mode = FOCUS_NONE
+	b.tooltip_text = "Clones"
+	for s in ["normal", "hover", "pressed", "hover_pressed", "focus"]:
+		b.add_theme_stylebox_override(s, StyleBoxEmpty.new())
+	b.pressed.connect(func() -> void:
+		_clones = body
+		_tray.scroll_vertical = 0
+		show_tab.call_deferred("Add"))
+	var off := [false]  # a touch goes on to the card under the arrow, which would bring the hero in too: it sleeps meanwhile
+	b.button_down.connect(func() -> void: off[0] = card.disabled; card.disabled = true)
+	b.button_up.connect(func() -> void: card.set_deferred("disabled", off[0]))
+	b.draw.connect(func() -> void:
+		var mid := Vector2(b.size.x - 18, 18)
+		b.draw_circle(mid, 14, GOLD, true, -1, true)
+		b.draw_polyline(PackedVector2Array([mid + Vector2(-6, -3), mid + Vector2(0, 4), mid + Vector2(6, -3)]), DARK, 3, true))
+	card.add_child(b)
+	b.set_anchors_and_offsets_preset(PRESET_TOP_RIGHT)  # larger than it looks, for a thumb
+	b.offset_left = -46
+	b.offset_bottom = 46
+
+## Behind the arrow: the hero as made and every clone. A tap brings one in, Change opens its colours.
+func _clones_here(full: bool) -> void:
+	var back := _button("Back to everyone", func() -> void:
+		_clones = ""
+		show_tab.call_deferred("Add"))
+	_list.add_child(back)
+	_head(_clones)
+	for key: String in [_any_style(_clones, 2)] + Paint.clones_of(_clones).map(func(k: String) -> String: return _any_style(k, 2)):
+		var h := HBoxContainer.new()
+		h.add_theme_constant_override("separation", 8)
+		var b := _button(_title(key), add.bind(key))
+		b.name = "In"
+		b.disabled = full
+		b.icon = _face_of(key)
+		b.add_theme_constant_override("icon_max_width", 52)
+		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		b.clip_text = true
+		b.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		b.custom_minimum_size.y = 64
+		b.size_flags_horizontal = SIZE_EXPAND_FILL
+		h.add_child(b)
+		if "~" in key:
+			var c := _button("Change", open_clone.bind(_base(key)))
+			c.name = "Change"
+			c.custom_minimum_size.x = 82
+			h.add_child(c)
+		_list.add_child(h)
+
+## The page to make a clone, or to change one.
+func open_clone(key := "") -> void:
+	if _busy or is_instance_valid(_clone):
+		return
+	if key == "":
+		var here := _body(_who().key) if _who() else ""
+		key = here if here != "" else _body(_known()[0])
+	_clone = CloneMaker.new(self, key)
+	_clone.tree_exiting.connect(func() -> void: _clone_shut = Time.get_ticks_msec())
+	add_child(_clone)
+
+func cloned(key: String, gone := false) -> void:
+	_busy = true
+	if gone:
+		for p: Stage.Person in stage.people.filter(func(q: Stage.Person) -> bool: return _base(q.key) == key):
+			stage.take_out(p)
+	else:
+		await _renew_clones(_body(key), key)
+	_busy = false
+	_clones = _body(key)
+	_arrange()
+	show_tab("Add")
+	_clones = _body(key)  # show_tab from another page shuts it
+	show_tab("Add")
+	tell("%s is ready. Tap to bring them in." % _title(key) if not gone else "The clone is gone.")
+
+## Everybody in the scene, each with a way out, and all of them at once.
+func _everyone_here() -> void:
+	var names := _names()
+	for i in names.size():
+		var line := PanelContainer.new()
+		line.add_theme_stylebox_override("panel", _flat(CARD, 24, 4))
+		var h := HBoxContainer.new()
+		h.add_theme_constant_override("separation", 8)
+		var face := Control.new()
+		face.custom_minimum_size = Vector2(42, 40)
+		var pic: Texture2D = pics.get(stage.people[i].key, {}).get("face:Calm")
+		face.draw.connect(func() -> void: StageMap.draw_portrait(face, pic, Vector2(22, 20), 17, INK))
+		var l := Label.new()
+		l.text = names[i]
+		l.clip_text = true
+		l.size_flags_horizontal = SIZE_EXPAND_FILL
+		var b := _button("Take out", func() -> void: take_out.call_deferred(i))
+		b.name = "Out"
+		b.custom_minimum_size = Vector2(86, 40)
+		for s in [["normal", CARD.lightened(0.12)], ["hover", CARD.lightened(0.2)]]:
+			b.add_theme_stylebox_override(s[0], _flat(s[1], 20))
+		for c: Control in [face, l, b]:
+			h.add_child(c)
+		for c: Control in [line, h, face, l]:
+			c.mouse_filter = MOUSE_FILTER_PASS  # a thumb can scroll from anywhere on it
+		line.add_child(h)
+		_list.add_child(line)
+	var all := _button("Start over", func() -> void: start_over.call_deferred())
+	for s in [["normal", RED], ["hover", RED.lightened(0.1)]]:
+		all.add_theme_stylebox_override(s[0], _flat(s[1]))
+	_list.add_child(all)
+	_note("Start over takes everyone out, with their words. The place stays, and Undo brings them back.")
+
+## The drop-down for the light, shut: the scene as it is, and its light's name.
+func _light_button() -> Button:
+	var b := _button("", func() -> void: _lights_open = not _lights_open; show_tab.call_deferred("Place"))
+	b.name = "Light"
+	b.custom_minimum_size.y = 62
+	for s in [["normal", CARD], ["hover", CARD.lightened(0.12)], ["pressed", CARD.lightened(0.12)]]:
+		b.add_theme_stylebox_override(s[0], _flat(s[1], 16))
+	var up := _lights_open
+	b.draw.connect(func() -> void:
+		var tex := stage.vp.get_texture()
+		var from := tex.get_size()
+		var part := Vector2(minf(from.x, from.y * 1.35), minf(from.y, from.x / 1.35))
+		b.draw_texture_rect_region(tex, Rect2(8, 8, 62, 46), Rect2((from - part) / 2, part))
+		var x := b.size.x - 26
+		var y := b.size.y / 2
+		var s := -1.0 if up else 1.0
+		b.draw_colored_polygon(PackedVector2Array([Vector2(x - 9, y - 5 * s), Vector2(x + 9, y - 5 * s), Vector2(x, y + 6 * s)]), GOLD))
+	for w in [["Light", 13, DIM, 8, 28], [stage.lit, 16, INK, 27, 52]]:
+		var l := Label.new()
+		l.text = w[0]
+		l.clip_text = true
+		l.add_theme_font_size_override("font_size", w[1])
+		l.add_theme_color_override("font_color", w[2])
+		l.mouse_filter = MOUSE_FILTER_IGNORE
+		b.add_child(l)
+		l.set_anchors_and_offsets_preset(PRESET_TOP_WIDE)
+		l.offset_left = 80
+		l.offset_right = -44
+		l.offset_top = w[3]
+		l.offset_bottom = w[4]
+	return b
+
+## And open: this very scene in every light.
+func _lights() -> void:
+	var now := state()
+	now.erase("light")
+	for p: Dictionary in now.people:
+		p.erase("text")
+		p.erase("place")
+	if now != _light_of:
+		_light_of = now
+		_light_pics.clear()
+	var names: Array = [Stage.AS_MADE] + Stage.LIGHTS.keys()
+	_grid("light", names, stage.lit, set_light)
+	var g := _list.get_node("Grid")
+	stage.try_lights(names.filter(func(n: String) -> bool: return not _light_pics.has(n)), func(n: String, pic: Texture2D) -> void:
+		_light_pics[n] = pic
+		if is_instance_valid(g):
+			(g.get_child(names.find(n)) as Button).icon = pic)
+
+## Until its picture is ready: the light's own sky.
+func _sky_card(n: String) -> Texture2D:
+	var i := Image.create(288, 208, false, Image.FORMAT_RGB8)
+	i.fill(Stage.sky_of(n, stage.place))
+	return ImageTexture.create_from_image(i)
+
+func _head(t: String) -> void:
+	var l := Label.new()
+	l.text = t
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.add_theme_font_size_override("font_size", 18)
+	_list.add_child(l)
+
+func _note(t: String) -> void:
+	var l := Label.new()
+	l.text = t
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.add_theme_color_override("font_color", DIM)
+	_list.add_child(l)
+
+func _grid(kind: String, names: Array, now: String, do: Callable) -> void:
+	if names.is_empty():
+		_note("Open a hero file or a folder first.")
+		return
+	var g := GridContainer.new()
+	g.name = "Grid"
+	for n: String in names:
+		var b := _button(n.capitalize() if kind == "pose" else _title(n) if kind == "who" else n, do.bind(n))
+		b.toggle_mode = true
+		b.set_pressed_no_signal(n == now)
+		b.icon = load("res://sets/%s.png" % Stage.PLACES[n].file) if kind == "place" else _face_of(n) if kind == "who" else _light_pics.get(n, _sky_card(n)) if kind == "light" else small.get(kind + ":" + n)
+		b.expand_icon = true
+		b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		b.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
+		b.clip_text = true  # a long name must not push the page wider
+		b.set_meta("picture", true)
+		b.set_meta("high", 0.72 if kind == "light" else 1.0)  # for its width
+		for s in ["normal", "hover", "pressed", "hover_pressed"]:
+			b.add_theme_stylebox_override(s, _flat(GOLD if "pressed" in s else CARD, 12, 5))
+		g.add_child(b)
+	_list.add_child(g)
+
+func _columns() -> void:
+	if _map:
+		_map.custom_minimum_size = Vector2(_tray_w - 10, ceilf(_tray_w * StageMap.HIGH))
+	for g in _list.get_children():
+		if g is GridContainer and g.get_child_count() > 0:
+			_columns_of(g)
+
+func _columns_of(g: GridContainer) -> void:
+	var pictures := g.get_child(0).has_meta("picture")
+	if pictures:
+		g.columns = 3 if upright or _tray_w >= 280 else 2
+	elif g.name == "Styles":
+		g.columns = 3
+	elif g.name == "Files":
+		g.columns = 2 if _tray_w >= 280 else 1
+	elif _map:
+		g.columns = 3 if _tray_w >= 280 else 2
+	else:
+		g.columns = 2 if _tray_w >= 230 else 1
+	var tight := g.name == "Styles" and _tray_w < 300  # three names beside each other on a narrow page
+	var gap := 4 if tight else 8
+	var w := floorf((_tray_w - 10 - (g.columns - 1) * gap) / g.columns)
+	g.add_theme_constant_override("h_separation", gap)
+	g.add_theme_constant_override("v_separation", 8)
+	for b: Button in g.get_children():
+		b.custom_minimum_size = Vector2(w, w * b.get_meta("high", 1.0) + 22 if pictures else 48.0)
+		if tight:
+			b.add_theme_font_size_override("font_size", 13)
+			for n in ["normal", "hover", "pressed", "hover_pressed"]:
+				b.add_theme_stylebox_override(n, _flat(GOLD if "pressed" in n else CARD, 22, 3))
+
+# ---- the people
+
+func _who() -> Stage.Person:
+	return stage.people[stage.chosen] if stage.chosen < stage.people.size() else null
+
+const CELL := Vector2(56, 64)
+
+func _row_high(wide: float) -> float:
+	if stage.people.is_empty() and _known().is_empty():
+		return 0.0
+	var on_a_line := maxi(1, int(wide / minf(CELL.x, wide / 5)))  # five to a line in the narrowest tray
+	return ceilf((stage.people.size() + 2.0) / on_a_line) * CELL.y
+
+func _names() -> Array[String]:
+	var all: Array[String] = []
+	var twice := {}
+	for p in stage.people:
+		var n := _base(p.key)
+		twice[n] = twice.get(n, 0) + 1
+		all.append(p.hero.hero_name + (" %d" % twice[n] if twice[n] > 1 else ""))
+	return all
+
+## The x on the chosen face. What can be tapped is larger than what is drawn.
+func _way_out(cell: Button, i: int) -> void:
+	var b := Button.new()
+	b.name = "Out"
+	b.focus_mode = FOCUS_NONE
+	b.tooltip_text = "Take out"
+	b.size = Vector2(minf(26, cell.custom_minimum_size.x - 24), 30)  # never over the next face
+	b.position = Vector2(cell.custom_minimum_size.x * 0.5 + 4, -2)
+	for s in ["normal", "hover", "pressed", "hover_pressed", "focus"]:
+		b.add_theme_stylebox_override(s, StyleBoxEmpty.new())
+	b.pressed.connect(func() -> void: take_out.call_deferred(i))
+	b.draw.connect(func() -> void:
+		var m := Vector2(12, 11)
+		b.draw_circle(m, 10.5, BACK, true, -1, true)
+		b.draw_circle(m, 9, RED, true, -1, true)
+		for d: Vector2 in [Vector2(3.6, 3.6), Vector2(3.6, -3.6)]:
+			b.draw_line(m - d, m + d, INK, 2.2, true))
+	cell.add_child(b)
+
+## Everyone's face, Add and Move, always in sight.
+func _faces() -> void:
+	for c in _row.get_children():
+		_row.remove_child(c)
+		c.queue_free()
+	if stage.people.is_empty() and _known().is_empty():
+		return
+	var names := _names()
+	for i in names.size():
+		_cell(names[i], pics.get(stage.people[i].key, {}).get("face:Calm"), i == stage.chosen and not tab in ["Add"], choose.bind(i))
+		if i == stage.chosen and tab != "Add":
+			_way_out(_row.get_child(-1), i)
+	_cell("Add", null, tab == "Add", show_tab.bind("Add"))
+	_cell("Move", null, tab == "Move", show_tab.bind("Move"))
+
+func _cell(t: String, pic: Texture2D, on: bool, do: Callable) -> void:
+	var b := Button.new()
+	b.focus_mode = FOCUS_NONE
+	b.tooltip_text = t
+	b.custom_minimum_size = Vector2(minf(CELL.x, floorf(_row.size.x / 5)) if _row.size.x > 40 else CELL.x, CELL.y)
+	for s in ["normal", "hover", "pressed", "hover_pressed", "focus"]:
+		b.add_theme_stylebox_override(s, StyleBoxEmpty.new())
+	b.pressed.connect(func() -> void: do.call_deferred())
+	b.draw.connect(func() -> void:
+		var mid := Vector2(b.size.x * 0.5, 24)
+		var ink := GOLD if on else INK
+		if t in ["Add", "Move"] and pic == null:
+			b.draw_circle(mid, 19, GOLD if on else CARD, true, -1, true)
+			var c := DARK if on else INK
+			for d: Vector2 in [Vector2.LEFT, Vector2.RIGHT, Vector2.UP, Vector2.DOWN]:
+				b.draw_line(mid, mid + d * (9 if t == "Add" else 10), c, 2.5, true)
+				if t == "Move":
+					b.draw_colored_polygon(PackedVector2Array([mid + d * 14, mid + d * 8 + d.orthogonal() * 4.5, mid + d * 8 - d.orthogonal() * 4.5]), c)
+		else:
+			StageMap.draw_portrait(b, pic, mid, 19, GOLD if on else CARD)
+		var f := b.get_theme_default_font()
+		b.draw_string(f, Vector2(1, 58), t, HORIZONTAL_ALIGNMENT_CENTER, b.size.x - 2, 12 if b.size.x >= 54 else 11, ink))
+	_row.add_child(b)
+
+func choose(i: int) -> void:
+	var writing := _words != null and _words.has_focus()
+	stage.chosen = i
+	stage.redraw()
+	show_tab("Pose" if tab == "Add" else tab)
+	if writing and _words:  # straight on with the next one's words
+		_words.grab_focus()
+		_words.set_caret_line(_words.get_line_count() - 1)
+		_words.set_caret_column(_words.get_line(_words.get_line_count() - 1).length())
+
+## A tap on the picture. Somebody else: the same page, now about them. The chosen one again: Pose.
+func _tapped(what: String, other: bool) -> void:
+	if what == "words":
+		show_tab("Words")
+	elif other and tab in ["Pose", "Face", "Words", "Move"]:
+		choose(stage.chosen)
+	else:
+		show_tab("Pose")
+
+## The heroes kept in the app's own folder, each once: Every day's file, or else another style's.
+func _known() -> Array:
+	var all := []
+	if DirAccess.dir_exists_absolute(HEROES):
+		for n in DirAccess.get_files_at(HEROES):
+			if n.ends_with(".glb"):
+				var k := _any_style(n.trim_suffix(".glb"), 2)
+				if not k in all:
+					all.append(k)
+	return all
+
+static func _base(key: String) -> String:
+	return key.get_slice("@", 0)
+
+## The hero whose body it is: "Goblin" for his clone "Goblin~2" too.
+static func _body(key: String) -> String:
+	return _base(key).get_slice("~", 0)
+
+static func _glb(key: String) -> String:
+	return HEROES.path_join(_file(_body(key), _style_of(key)) + ".glb")
+
+static func _title(key: String) -> String:
+	return Paint.clones().get(_base(key), {}).get("name", _body(key))
+
+static func _style_of(key: String) -> int:
+	return int(key.get_slice("@", 1)) if "@" in key else 2
+
+static func _file(base: String, style: int) -> String:
+	return base if style == 2 else "%s@%d" % [base, style]
+
+static func _key(hero_name: String, style: int) -> String:
+	return _file(hero_name.validate_filename().replace("@", "").replace("~", ""), style)
+
+static func _has(key: String) -> bool:
+	return FileAccess.file_exists(_glb(key)) and (not "~" in key or Paint.clones().has(_base(key)))
+
+## This hero's file in that style, or in another when it isn't there; "" when there is none.
+static func _any_style(key: String, style := _style_of(key)) -> String:
+	for s: int in [style, 2, 1, 3]:
+		if _has(_file(_base(key), s)):
+			return _file(_base(key), s)
+	return ""
+
+## The people of a saved panel whose files are still here, in another style if need be.
+static func _still_here(people: Array) -> Array:
+	for p: Dictionary in people:
+		p.key = _any_style(p.key)
+	return people.filter(func(p: Dictionary) -> bool: return p.key != "")
+
+## Joking, Every day or Boss fight, for the chosen one. A cat has one body only.
+func _styles() -> void:
+	if stage.hero == null or stage.hero.small:
+		return
+	var g := GridContainer.new()
+	g.name = "Styles"
+	for s: int in STYLES:
+		var b := _button(STYLES[s], set_style.bind(s))
+		b.toggle_mode = true
+		b.set_pressed_no_signal(s == _style_of(_who().key))
+		b.clip_text = true
+		b.add_theme_font_size_override("font_size", 15)
+		if not _has(_file(_base(_who().key), s)):
+			b.modulate.a = 0.4  # still answers a tap: it says what is missing
+		g.add_child(b)
+	_list.add_child(g)
+
+## Another body, the same person: pose, face, spot, turn and words stay.
+func set_style(s: int) -> void:
+	var p := _who()
+	if p == null or _busy:
+		return
+	var key := _file(_base(p.key), s)
+	if key == p.key or not _has(key):
+		if key != p.key:
+			tell("%s's %s file isn't here yet. Bring it in with Add, Open files." % [p.hero.hero_name, STYLES[s]], 6)
+		show_tab.call_deferred(tab)
+		return
+	remember()
+	_busy = true
+	var n := await _person(key)
+	if n:
+		_become(p, n.hero, key)
+		n.balloon.free()  # only the body was wanted
+	_busy = false
+	show_tab(tab)
+
+func _become(p: Stage.Person, h: Hero, key: String) -> void:
+	var all := Rect2(Vector2.ZERO, stage.size)
+	var i := stage.people.find(p)
+	var fitted := all.encloses(stage.hero_rect(i))
+	stage.swap(p, h)
+	p.key = key
+	if not p.pose in h.poses():
+		p.pose = h.poses()[0]
+	wear(h, p.pose, p.mood)
+	if fitted and not all.encloses(stage.hero_rect(i)):
+		stage.everyone()  # the taller body would lose its head
+	stage.redraw()
+
+func _face_of(key: String) -> Texture2D:
+	if pics.has(key):
+		return pics[key]["face:Calm"]
+	var file := HEROES.path_join(key + ".png")
+	return ImageTexture.create_from_image(Image.load_from_file(file)) if FileAccess.file_exists(file) else null
+
+func add(key: String) -> void:
+	if _busy or stage.people.size() >= Stage.MOST:
+		return
+	remember()
+	_busy = true
+	var p := await _person(key)
+	if p:
+		_join_in(p)
+	_busy = false
+	_arrange()
+	show_tab("Pose" if p else tab)
+
+## Reads a kept hero; null when the file is no good.
+func _person(key: String) -> Stage.Person:
+	tell("One moment...", 0)
+	for i in 3:
+		await get_tree().process_frame
+	var h := Hero.load_file(_glb(key)) if _has(key) else null
+	if h == null:
+		tell("%s's file couldn't be read. Open it again." % _title(key), 6)
+		return null
+	await _ready_hero(h, key)
+	tell("")
+	return _new_person(h, key)
+
+func _ready_hero(h: Hero, key: String) -> void:
+	h.hero_name = _title(key) if "~" in key else h.hero_name
+	for p in stage.people:
+		if p.key == key:
+			h.share(p.hero)
+			return
+	h.soften()
+	if "~" in key:
+		await Paint.wear(h, Paint.clones()[_base(key)].colors, self)
+	if not pics.has(key):
+		await _small_pictures(h, key)
+
+func _new_person(h: Hero, key: String) -> Stage.Person:
+	var p := Stage.Person.new()
+	p.key = key
+	p.hero = h
+	p.pose = h.poses()[0]
+	if stage.people.is_empty() and "Guard" in h.poses():
+		p.pose = "Guard"
+	return p
+
+## A newcomer gets a free spot, looks a little towards the middle, and the camera takes everyone in.
+func _join_in(p: Stage.Person) -> void:
+	if stage.people.size() == 1 and stage.people[0].spot == Vector2.ZERO and stage.people[0].turn == 0.0 and p.hero.small == stage.people[0].hero.small:
+		stage.stand(stage.people[0], Vector2(-0.42, 0), 14)
+	var free := [Vector2(0, 0), Vector2(0.45, 0), Vector2(-0.42, 0), Vector2(0, -0.6), Vector2(0.85, -0.45), Vector2(-0.85, -0.45)]
+	if p.hero.small:  # a cat sits in front of the others
+		free = [Vector2(0.2, 0.42), Vector2(-0.2, 0.42), Vector2(0.55, 0.42), Vector2(-0.55, 0.42), Vector2(0, 0.42), Vector2(0.85, 0.3)]
+	for s: Vector2 in free:
+		if stage.people.all(func(o: Stage.Person) -> bool: return o.spot.distance_to(s) > (0.3 if p.hero.small or o.hero.small else 0.44)):
+			p.spot = s
+			p.turn = -s.x * 32
+			break
+	stage.bring(p)
+	wear(p.hero, p.pose, p.mood)
+	stage.chosen = stage.people.size() - 1
+	if stage.people.size() > 1 or p.hero.small:
+		stage.everyone()
+	elif stage.hero_rect().intersection(Rect2(Vector2.ZERO, stage.size)).get_area() < stage.hero_rect().get_area() * 0.6:
+		stage.everyone()  # the camera was left looking elsewhere
+	if stage.people.size() == 2:
+		_over_head(stage.people[0])  # it was placed for one hero alone
+	stage.redraw()
+
+func turn(by: float) -> void:
+	remember()
+	stage.stand(_who(), _who().spot, _who().turn + by)
+	_map.queue_redraw()
+
+func take_out(i := stage.chosen) -> void:
+	if i >= stage.people.size() or _busy:
+		return
+	remember()
+	var gone := _names()[i]
+	var still := _who()
+	stage.take_out(stage.people[i])
+	stage.chosen = maxi(0, stage.people.find(still)) if still in stage.people else stage.chosen
+	stage.redraw()
+	_arrange()
+	show_tab(tab)
+	tell("%s is out. Undo brings them back." % gone)
+
+## An empty scene, in the same place.
+func start_over() -> void:
+	if stage.people.is_empty() or _busy:
+		return
+	remember()
+	for p: Stage.Person in stage.people.duplicate():
+		stage.take_out(p)
+	stage.look(Stage.front())
+	_arrange()
+	show_tab("Add")
+	tell("Everyone is out. Undo brings them back.")
+
+## A balloon goes over its speaker's own head, clear of the others.
+func _over_head(p := _who()) -> void:
+	var x := clampf(stage.cam.unproject_position(p.hero.mouth_place()).x / stage.vp.size.x, 0.24, 0.76)
+	var ys := [0.12, 0.27, 0.42]
+	if p.hero.small:  # near a cat's own head, else its tail runs over everybody
+		ys.push_front(clampf(stage.cam.unproject_position(p.hero.mouth_place()).y / stage.vp.size.y - 0.2, 0.12, 0.8))
+	for y: float in ys:
+		p.balloon.place = Vector2(x, y)
+		if stage.people.all(func(o: Stage.Person) -> bool: return o == p or o.balloon.text == "" or absf(o.balloon.place.x - x) > 0.42 or absf(o.balloon.place.y - y) > 0.13):
+			return
+
+# ---- what can be changed, and undone
+
+func state() -> Dictionary:
+	return {street = stage.place, light = stage.lit, view = stage.view.duplicate(), people = stage.people.map(func(p: Stage.Person) -> Dictionary:
+		return {key = p.key, pose = p.pose, mood = p.mood, spot = p.spot, turn = p.turn, text = p.balloon.text, place = p.balloon.place})}
+
+func remember() -> void:
+	var s := state()
+	if _back.is_empty() or _back.back() != s:
+		_back.append(s)
+		if _back.size() > 100:
+			_back.pop_front()
+	can_undo()
+
+## Android closes an app at any moment, and its Back button does too.
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_GO_BACK_REQUEST:  # Android's Back: shuts the question, or else the app
+		if is_instance_valid(_import):
+			_import.leave()
+		elif is_instance_valid(_clone):
+			_clone.leave()
+		elif Time.get_ticks_msec() - _clone_shut < 600:
+			pass  # the same press shut the page Clone already, as a key: Android sends both
+		else:
+			keep()
+			get_tree().quit()
+	if what in [NOTIFICATION_APPLICATION_PAUSED, NOTIFICATION_APPLICATION_FOCUS_OUT, NOTIFICATION_WM_CLOSE_REQUEST]:
+		keep()
+
+func keep() -> void:
+	pages.keep()
+	if not _awake or _busy or _known().is_empty():
+		return
+	var f := FileAccess.open(KEPT, FileAccess.WRITE)
+	if f:
+		f.store_var(state())
+
+func _kept() -> Dictionary:
+	var f := FileAccess.open(KEPT, FileAccess.READ)
+	var s: Variant = f.get_var() if f else null
+	if not s is Dictionary or not s.has("view"):
+		return {}
+	if not Stage.PLACES.has(s.get("street", "")):
+		s.street = "Archway"  # kept by an app that had only that one
+	if not s.has("light"):
+		s.light = Stage.AS_MADE  # kept by an app without lights
+	if not s.has("people"):  # kept by an app that had only one hero
+		if not s.has_all(["pose", "mood", "text", "place"]) or _known().is_empty():
+			return {}
+		s = {street = s.street, light = s.light, view = s.view, people = [{key = _known()[0], pose = s.pose, mood = s.mood, spot = Vector2.ZERO, turn = 0.0, text = s.text, place = s.place}]}
+	if s.people.is_empty():
+		return s  # left empty on purpose
+	s.people = _still_here(s.people)
+	return s if not s.people.is_empty() else {}
+
+## The app opens: the panel as it was left, or else the first hero there is.
+func _come_back() -> void:
+	if _known().is_empty():
+		return
+	var s := _kept()
+	_open.visible = false
+	if s.is_empty():
+		await add(_known()[0])
+	else:
+		await _wear_state(s)
+	_back.clear()
+	_undo.disabled = true
+	_arrange()
+	show_tab(tab)  # Pose, unless somebody was quicker than the files
+
+func undo() -> void:
+	if _busy:
+		return
+	if making == "Page":
+		pages.undo()
+		can_undo()
+		show_tab(tab)
+		return
+	var now := state()
+	while not _back.is_empty() and _back.back() == now:
+		_back.pop_back()
+	if not _back.is_empty():
+		await _wear_state(_back.pop_back())
+		show_tab(tab)
+	_undo.disabled = _back.is_empty()
+
+func _wear_state(s: Dictionary) -> void:
+	if stage.people.map(func(p: Stage.Person) -> String: return p.key) != s.people.map(func(p: Dictionary) -> String: return p.key):
+		await _cast(s.people.map(func(p: Dictionary) -> String: return p.key))
+	if stage.place != s.street:
+		stage.go(s.street)
+	if stage.lit != s.get("light", Stage.AS_MADE):  # a panel from before there were lights
+		stage.relight(s.get("light", Stage.AS_MADE))
+	stage.look(s.view)
+	for i in mini(stage.people.size(), s.people.size()):
+		var p := stage.people[i]
+		var w: Dictionary = s.people[i]
+		p.pose = w.pose if w.pose in p.hero.poses() else p.hero.poses()[0]
+		p.mood = w.mood if _moods(p.hero).has(w.mood) else ""
+		p.balloon.say(w.text, w.place)
+		stage.stand(p, w.spot, w.turn)
+		wear(p.hero, p.pose, p.mood)
+	stage.redraw()
+
+## Exactly these people, in this order; whoever is there already stays.
+func _cast(keys: Array) -> void:
+	_busy = true
+	var here := stage.people.duplicate()
+	var now: Array[Stage.Person] = []
+	for k: String in keys:
+		var at := -1
+		for i in here.size():
+			if here[i].key == k:
+				at = i
+				break
+		if at >= 0:
+			now.append(here.pop_at(at))
+		else:
+			var p := await _person(k)
+			if p:
+				stage.bring(p)
+				now.append(p)
+	for p: Stage.Person in here:
+		stage.take_out(p)
+	stage.people = now
+	stage.chosen = clampi(stage.chosen, 0, maxi(0, now.size() - 1))
+	_busy = false
+	_arrange()
+
+func set_place(p: String) -> void:
+	remember()
+	stage.go(p)
+	show_tab.call_deferred(tab)
+
+func set_light(l: String) -> void:
+	remember()
+	stage.relight(l)
+	show_tab.call_deferred(tab)
+
+func set_pose(p: String) -> void:
+	remember()
+	pose = p
+	mood = ""  # a pose brings its own face
+	_dress()
+	show_tab.call_deferred(tab)
+
+func set_face(f: String) -> void:
+	remember()
+	mood = f
+	_dress()
+	show_tab.call_deferred(tab)
+
+func set_view(v: String) -> void:
+	remember()
+	var a: Array = VIEWS[v]
+	var at: Vector2 = _who().spot if _who() else Vector2.ZERO  # the chosen one in the middle
+	var k := _who().hero.height / 1.08 if _who() else 1.0
+	var near := 0.42 if _who() and _who().hero.small else 1.0
+	stage.look({side = a[0], up = a[1], far = a[2] * near, at = Vector3(at.x + a[3] * near, a[4] * k + (0.08 if near < 1 else 0.0), at.y)})
+
+func _dress() -> void:
+	if stage.hero:
+		wear(stage.hero, pose, mood)
+		stage.redraw()
+
+static func _moods(h: Hero) -> Dictionary:
+	return FACES if h.moods.is_empty() else h.moods
+
+static func wear(h: Hero, p: String, m: String) -> void:
+	h.pose(p)
+	if m != "":
+		var f: Array = _moods(h)[m]
+		h.face("eyes", f[0]); h.face("brow", f[1]); h.face("mouth", f[2])
+
+# ---- files
+
+func pick_hero() -> void:
+	_ask_for("Open hero files", PackedStringArray(["*.glb;Hero files"]), DisplayServer.FILE_DIALOG_MODE_OPEN_FILES, func(paths: PackedStringArray) -> void:
+		if paths.size() == 1:
+			open_hero(paths[0])
+		elif _begin():
+			_import.these(Array(paths)))
+
+func pick_folder() -> void:
+	_ask_for("Choose the folder with your heroes", PackedStringArray(), DisplayServer.FILE_DIALOG_MODE_OPEN_DIR, func(paths: PackedStringArray) -> void: scan(paths[0]))
+
+func scan(folder: String) -> void:
+	if _begin():
+		_import.scan(folder)
+
+func _begin() -> bool:
+	if _busy or is_instance_valid(_import):
+		return false
+	_import = Import.new(self)
+	add_child(_import)
+	return true
+
+func ask_file(title: String, filters: PackedStringArray, do: Callable) -> void:
+	_ask_for(title, filters, DisplayServer.FILE_DIALOG_MODE_OPEN_FILE, func(paths: PackedStringArray) -> void: do.call(paths[0]))
+
+func _ask_for(title: String, filters: PackedStringArray, mode: DisplayServer.FileDialogMode, do: Callable) -> void:
+	if OS.has_feature("android"):
+		DisplayServer.file_dialog_show(title, "", "", false, mode, PackedStringArray() if filters and "*.glb" in filters[0] else filters,
+			func(ok: bool, paths: PackedStringArray, _f: int) -> void:
+				if ok and not paths.is_empty():
+					do.call_deferred(paths))
+		return
+	var d := FileDialog.new()
+	d.file_mode = mode as int as FileDialog.FileMode  # the same numbers
+	d.access = FileDialog.ACCESS_FILESYSTEM
+	d.use_native_dialog = true
+	d.filters = filters
+	d.file_selected.connect(func(p: String) -> void: do.call(PackedStringArray([p])))
+	d.files_selected.connect(do)
+	d.dir_selected.connect(func(p: String) -> void: do.call(PackedStringArray([p])))
+	add_child(d)
+	d.popup_centered_ratio(0.8)
+
+## Reads a hero and keeps a copy in the app's own folder, so the file is asked for only once.
+func open_hero(path: String) -> void:
+	if _busy:
+		return
+	_busy = true
+	_open.visible = false
+	tell("Opening the hero...", 0)
+	for i in 3:
+		await get_tree().process_frame
+	var h := _copy_in(path)
+	if h == null:
+		_busy = false
+		_arrange()
+		tell("That file isn't a hero. Pick a .glb made for Panel Maker.", 6)
+		return
+	var key := _key(h.hero_name, h.style)
+	h.soften()
+	await _small_pictures(h, key)
+	tell("")
+	await _renew_clones(key)
+	var same := stage.people.filter(func(p: Stage.Person) -> bool: return p.key == key)
+	if not same.is_empty():  # a newer file of somebody who is here
+		_renew(same, h, key)
+		stage.chosen = stage.people.find(same[0])
+	elif stage.people.any(func(p: Stage.Person) -> bool: return _base(p.key) == _base(key)):  # another style of somebody who is here
+		remember()
+		var them := stage.people.filter(func(p: Stage.Person) -> bool: return _base(p.key) == _base(key))
+		var p: Stage.Person = _who() if _who() in them else them[0]
+		stage.chosen = stage.people.find(p)
+		_become(p, h, key)
+		tell("%s can be %s now. Switch above the poses." % [h.hero_name, STYLES[h.style]], 5)
+	elif stage.people.size() < Stage.MOST:
+		var first := stage.people.is_empty()
+		first = first and _back.is_empty()
+		if not first:
+			remember()
+		_join_in(_new_person(h, key))
+		if first:
+			_back.clear()
+			_undo.disabled = true
+	else:
+		h.free()
+		tell("%s is ready, but the panel is full. Take someone out first." % _base(key), 6)
+	_busy = false
+	stage.redraw()
+	_arrange()
+	show_tab("Pose")
+
+## The file's copy in the app's own folder, read: null when it isn't a hero, or doesn't fit any more. What was there before stays then.
+func _copy_in(path: String) -> Hero:
+	DirAccess.make_dir_recursive_absolute(HEROES)
+	var file := HEROES.path_join("coming.part")
+	var bytes := FileAccess.get_file_as_bytes(path)
+	var out := FileAccess.open(file, FileAccess.WRITE)
+	var whole := out != null and not bytes.is_empty() and out.store_buffer(bytes)
+	if out:
+		out.close()
+	var h := Hero.load_file(file) if whole else null
+	if h == null:
+		DirAccess.remove_absolute(file)
+		return null
+	var key := _key(h.hero_name, h.style)
+	if DirAccess.rename_absolute(file, HEROES.path_join(key + ".glb")) != OK:
+		DirAccess.remove_absolute(file)
+		h.free()
+		return null
+	pics.erase(key)
+	return h
+
+func _renew(people: Array, h: Hero, key: String) -> void:
+	for p: Stage.Person in people:
+		var n: Hero = h
+		if p != people[0]:
+			n = Hero.load_file(HEROES.path_join(key + ".glb"))
+			n.share(h)
+		stage.swap(p, n)
+		if not p.pose in n.poses():
+			p.pose = n.poses()[0]
+		wear(n, p.pose, p.mood)
+
+## One file of an import: kept, and whoever is in the scene from an older one becomes the new one. Nobody else comes in.
+func take_in(path: String) -> bool:
+	var h := _copy_in(path)
+	if h == null:
+		return false
+	var key := _key(h.hero_name, h.style)
+	var here := stage.people.filter(func(p: Stage.Person) -> bool: return p.key == key)
+	h.soften()
+	await _small_pictures(h, key, here.is_empty())
+	if here.is_empty():
+		h.free()
+	else:
+		_renew(here, h, key)
+	await _renew_clones(key)
+	return true
+
+## A newer file, or new colours: whoever is a clone of it is made again. `only`: one clone.
+func _renew_clones(file: String, only := "") -> void:
+	for k: String in Paint.clones_of(_body(file)):
+		if only != "" and k != only:
+			continue
+		for s: int in STYLES:
+			if only == "" and s != _style_of(file):
+				continue
+			var key := _file(k, s)
+			pics.erase(key)
+			if only == "":  # a changed clone has its new picture already
+				DirAccess.remove_absolute(HEROES.path_join(key + ".png"))
+			var here := stage.people.filter(func(p: Stage.Person) -> bool: return p.key == key)
+			var first: Hero = null
+			for p: Stage.Person in here:
+				var h := Hero.load_file(_glb(key))
+				if h == null:
+					break
+				if first:
+					h.hero_name = first.hero_name
+					h.share(first)
+				else:
+					h.soften()
+					h.hero_name = _title(key)
+					await Paint.wear(h, Paint.clones()[k].colors, self)
+					await _small_pictures(h, key)
+					first = h
+				stage.swap(p, h)
+				if not p.pose in h.poses():
+					p.pose = h.poses()[0]
+				wear(h, p.pose, p.mood)
+
+func imported(said: String) -> void:
+	stage.redraw()
+	_arrange()
+	show_tab("Add")
+	tell(said, 6)
+
+## The hero himself in every pose and face, small, to pick from; or only the face for the page Add, the rest when he comes in.
+func _small_pictures(h: Hero, key: String, only_face := false) -> void:
+	stage.stop_trying()
+	var v := SubViewport.new()
+	v.own_world_3d = true
+	v.msaa_3d = Viewport.MSAA_4X
+	v.size = Vector2i(256, 256)
+	v.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	add_child(v)
+	Stage.light(v, Color("efe3cf"))
+	var c := Camera3D.new()
+	c.fov = 28
+	v.add_child(c)
+	v.add_child(h)
+	OS.low_processor_usage_mode = false  # else no frame is drawn while nothing on the page changes, and the wait never ends
+	var mine := {}
+	var k := h.height / 1.08  # the first hero's height, which these pictures were framed for
+	for p in PackedStringArray() if only_face else h.poses():
+		wear(h, p, "")
+		c.look_at_from_position(Vector3(0.95, 0.85, 2.9) * k, Vector3(0, 0.62, 0) * k)
+		mine["pose:" + p] = await _shot(v)
+	for f: String in ["Calm"] if only_face else _moods(h).keys():
+		wear(h, h.poses()[0], f)
+		c.look_at_from_position(Vector3(0.2, 0.82, 1.75) * k if h.small else Vector3(0.16, 0.95, 1.25) * k, Vector3(0, 0.69 if h.small else 0.88, 0) * k)
+		mine["face:" + f] = await _shot(v)
+	if not only_face:
+		pics[key] = mine
+	(mine["face:Calm"] as ImageTexture).get_image().save_png(HEROES.path_join(key + ".png"))  # for the page Add, before the file is read
+	OS.low_processor_usage_mode = true
+	v.remove_child(h)
+	v.queue_free()
+
+func _shot(v: SubViewport) -> Texture2D:
+	for i in 2:
+		await get_tree().process_frame
+	await RenderingServer.frame_post_draw
+	return ImageTexture.create_from_image(v.get_texture().get_image())
+
+func save() -> void:
+	if _busy:
+		return
+	if making == "Panel" and stage.hero == null and _known().is_empty():
+		return
+	_busy = true
+	var paging := making == "Page"
+	tell("Saving...", 0)
+	var img := await pages.view.picture() if paging else await stage.picture()
+	var id := ""
+	if not paging:
+		var about := stage.for_page()
+		about.state = state()
+		id = Comic.keep_panel(await stage.wide_picture(), img, about)
+	_busy = false
+	var file := ("page-%s.png" if paging else "panel-%s.png") % Time.get_datetime_string_from_system().replace(":", "-").replace("T", "-")
+	last_saved = _to_gallery(img, file) if OS.has_feature("android") else _to_pictures(img, file)
+	if last_saved == "" or (id == "" and not paging):
+		tell("The picture couldn't be saved. Is there room left?", 5)
+	elif not paging and _goes_to:
+		tell("Saved, and put on its page.", 5)
+		_to_its_page(id)
+	else:
+		tell("Saved in Pictures, folder Panel Maker." + ("" if paging else " It's ready for a page too."), 5)
+
+## A panel opened from a page goes back into its frame, as a new one: the old one stays among the pictures.
+func _to_its_page(id: String) -> void:
+	var to := _goes_to
+	_goes_to = {}
+	pages.keep()
+	var p := Comic.read_page(to.page)
+	if p.is_empty():
+		return
+	if pages.view.page.id != p.id:
+		pages.back.clear()
+		pages.view.page = p
+	make("Page")
+	pages.view.chosen = mini(to.frame, pages.view.count() - 1)
+	pages.put(id, pages.view.chosen)
+
+## Opens a kept panel again, from the page it is on.
+func change_panel(s: Dictionary, page: String, frame: int) -> void:
+	if _busy:
+		return
+	s = s.duplicate(true)
+	var empty: bool = s.people.is_empty()
+	s.people = _still_here(s.people)
+	if s.people.is_empty() and not empty:
+		tell("Its characters aren't in the app any more. Open their files again.", 6)
+		return
+	make("Panel")
+	remember()
+	await _wear_state(s)
+	_goes_to = {page = page, frame = frame}
+	_arrange()
+	show_tab("Pose")
+	tell("Save puts it back on the page.", 5)
+
+func _to_pictures(img: Image, file: String) -> String:
+	var dir := OS.get_system_dir(OS.SYSTEM_DIR_PICTURES).path_join("Panel Maker")
+	DirAccess.make_dir_recursive_absolute(dir)
+	return dir.path_join(file) if img.save_png(dir.path_join(file)) == OK else ""
+
+## Android lets an app without permissions add pictures through its gallery (MediaStore), not by writing to the folder.
+func _to_gallery(img: Image, file: String) -> String:
+	var app: JavaObject = Engine.get_singleton("AndroidRuntime").getApplicationContext()
+	var about: JavaObject = JavaClassWrapper.wrap("android.content.ContentValues").ContentValues()
+	about.put("_display_name", file)
+	about.put("mime_type", "image/png")
+	about.put("relative_path", "Pictures/Panel Maker")
+	var all: JavaObject = JavaClassWrapper.wrap("android.provider.MediaStore$Images$Media").getContentUri("external")
+	var uri: JavaObject = app.getContentResolver().insert(all, about)
+	if uri == null:
+		return ""
+	var f := FileAccess.open(uri.toString(), FileAccess.WRITE)
+	if f == null:
+		return ""
+	f.store_buffer(img.save_png_to_buffer())
+	return uri.toString() if f.get_error() == OK else ""
+
+var last_saved := ""
+
+# ---- looks
+
+func _button(t: String, do: Callable, gold := false) -> Button:
+	var b := Button.new()
+	b.text = t
+	b.focus_mode = FOCUS_NONE
+	b.custom_minimum_size.y = 44
+	b.pressed.connect(do)
+	if gold:
+		for s in ["normal", "hover", "pressed"]:
+			b.add_theme_stylebox_override(s, _flat(GOLD if s != "hover" else GOLD.lightened(0.15), 22, 6))
+		for s in ["font_color", "font_hover_color", "font_pressed_color"]:
+			b.add_theme_color_override(s, DARK)
+	return b
+
+static func _flat(c: Color, round_ := 22, pad := 6) -> StyleBoxFlat:
+	var s := StyleBoxFlat.new()
+	s.bg_color = c
+	s.set_corner_radius_all(round_)
+	s.set_content_margin_all(pad)
+	return s
+
+func _theme() -> Theme:
+	var t := Theme.new()
+	t.default_font_size = 15
+	for s in [["normal", CARD], ["hover", CARD.lightened(0.12)], ["pressed", GOLD], ["hover_pressed", GOLD], ["disabled", Color(CARD, 0.45)]]:
+		t.set_stylebox(s[0], "Button", _flat(s[1]))
+	for s in [["font_color", INK], ["font_hover_color", INK], ["font_pressed_color", DARK], ["font_hover_pressed_color", DARK], ["font_disabled_color", Color(DIM, 0.6)]]:
+		t.set_color(s[0], "Button", s[1])
+	for s in ["icon_normal_color", "icon_hover_color", "icon_pressed_color", "icon_hover_pressed_color"]:
+		t.set_color(s, "Button", Color.WHITE)
+	t.set_color("font_color", "Label", INK)
+	t.set_stylebox("normal", "TextEdit", _flat(CARD, 10, 10))
+	t.set_stylebox("focus", "TextEdit", _flat(Color(1, 1, 1, 0.06), 10, 10))
+	t.set_color("font_color", "TextEdit", INK)
+	t.set_font_size("font_size", "TextEdit", 17)
+	return t

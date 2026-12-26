@@ -1,0 +1,226 @@
+class_name Hero
+extends Node3D
+## One hero, read from a GLB file while the app runs (never packed into the app: the heroes are private).
+## Poses are animations of one drawing each; faces are small meshes, one of each kind shown.
+
+var skeleton: Skeleton3D
+var player: AnimationPlayer
+var faces := {}  ## "eyes" -> {"open": MeshInstance3D, ...}
+var pose_faces := {}  ## "Stand" -> ["open", "normal", "normal"]
+var moods := {}  ## faces of its own ("Meow" -> ["open", "", "o"]); empty: the ones everybody has
+var small := false  ## a cat
+var away := {}  ## "Aim" -> the parts that pose leaves out (an arrow, a shut book's pages)
+var _parts := {}  ## those parts: name -> MeshInstance3D
+var height := 1.0
+var parts := {}  ## "Hair" -> the colours it is painted with, the main one first (paint.gd)
+var plain := {}  ## a mesh -> how it was made, when it may be painted again
+var hero_name := "Hero"
+var style := 2  ## 1 Joking, 2 Every day, 3 Boss fight: a file each
+var springs: SpringBoneSimulator3D
+var hands := {}  ## "Left" / "Right" -> the Marker3D that hand reaches for
+var _iks := {}
+
+## Reads the file. Returns null when it isn't a hero.
+static func load_file(path: String) -> Hero:
+	var doc := GLTFDocument.new()
+	var state := GLTFState.new()
+	if doc.append_from_file(path, state) != OK:
+		return null
+	# The last "false" keeps the joints that stand still in a pose: without them a pose keeps a foot of the one before.
+	var scene := doc.generate_scene(state, 30, false, false)
+	if scene == null:
+		return null
+	var hero := Hero.new()
+	hero.add_child(scene)
+	if not hero._take(scene, state):
+		hero.free()
+		return null
+	return hero
+
+## Whose file it is, by what the exporter wrote beside the model: {name, style}; empty when it isn't a hero.
+static func who(nodes: Array) -> Dictionary:
+	var w := {}
+	for n: Dictionary in nodes:
+		var x: Variant = n.get("extras", {})
+		if x is Dictionary and x.has("faces"):
+			w = {name = String(x.get("name", String(n.get("name", "Hero")).get_slice(".", 0))),  # Blender may add .001
+				style = clampi(int(x.get("style", 2)), 1, 3)}
+	return w
+
+func _take(scene: Node, state: GLTFState) -> bool:
+	for n in scene.find_children("*", "Skeleton3D", true, false):
+		skeleton = n
+	for n in scene.find_children("*", "AnimationPlayer", true, false):
+		player = n
+	if skeleton == null or player == null:
+		return false
+	for m: MeshInstance3D in scene.find_children("*", "MeshInstance3D", true, false):
+		var k := String(m.name).split("_")
+		if k.size() == 2 and k[0] in ["eyes", "brow", "mouth"]:
+			faces.get_or_add(k[0], {})[k[1]] = m
+	for n: Dictionary in state.json.get("nodes", []):  # what the exporter wrote beside the model
+		var x: Dictionary = n.get("extras", {})
+		if x.has("faces"):
+			pose_faces = JSON.parse_string(x["faces"])
+			height = float(x.get("height", 1.0))
+			moods = JSON.parse_string(x.get("moods", "{}"))
+			small = x.get("kind", "") == "cat"
+			away = JSON.parse_string(x.get("away", "{}"))
+			parts = JSON.parse_string(x.get("parts", "{}"))
+	if pose_faces.is_empty():
+		return false
+	var w := who(state.json.nodes)
+	hero_name = w.name
+	style = w.style
+	for m: MeshInstance3D in scene.find_children("*", "MeshInstance3D", true, false):
+		m.layers = 2  # the map from above leaves the people out
+		if away.values().any(func(a: Array) -> bool: return String(m.name) in a):
+			_parts[String(m.name)] = m
+	_true_colours(scene)
+	_glad()
+	return true
+
+## The faces keep their colours on the mesh itself. A GLB stores those in linear light, but the Compatibility renderer shows them
+## as they are, without converting: brows came out nearly black and lips bright red. (The other renderers do convert.)
+## Only the "face" material: what glows (eyes, lines, sword, runes) looked washed out when converted, so it stays as it was.
+func _true_colours(scene: Node) -> void:
+	if RenderingServer.get_current_rendering_method() != "gl_compatibility":
+		return
+	for m: MeshInstance3D in scene.find_children("*", "MeshInstance3D", true, false):
+		var old := m.mesh
+		var made := ArrayMesh.new()
+		var changed := false
+		for i in old.get_surface_count():
+			var mat := old.surface_get_material(i)
+			var a := old.surface_get_arrays(i)
+			if mat is BaseMaterial3D and mat.resource_name == "face" and (mat as BaseMaterial3D).vertex_color_use_as_albedo and a[Mesh.ARRAY_COLOR] != null:
+				var c: PackedColorArray = a[Mesh.ARRAY_COLOR]
+				for k in c.size():
+					c[k] = c[k].linear_to_srgb()
+				a[Mesh.ARRAY_COLOR] = c
+				changed = true
+			made.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a)
+			made.surface_set_material(i, mat)
+		if changed:
+			m.mesh = made
+
+## Brows for a happy face, made from the hero's own: past "sad" (the inner ends up) and a little higher. "up" still looks cross.
+func _glad() -> void:
+	var brows: Dictionary = faces.get("brow", {})
+	if not (brows.has("up") and brows.has("sad")):
+		return
+	var up: MeshInstance3D = brows["up"]
+	var a := up.mesh.surface_get_arrays(0)
+	var b := (brows["sad"] as MeshInstance3D).mesh.surface_get_arrays(0)
+	var glad: MeshInstance3D = up.duplicate()
+	glad.name = "brow_glad"
+	if a[Mesh.ARRAY_INDEX] == b[Mesh.ARRAY_INDEX] and a[Mesh.ARRAY_VERTEX].size() == b[Mesh.ARRAY_VERTEX].size():
+		for i in a[Mesh.ARRAY_VERTEX].size():
+			a[Mesh.ARRAY_VERTEX][i] = a[Mesh.ARRAY_VERTEX][i].lerp(b[Mesh.ARRAY_VERTEX][i], 1.3) + Vector3(0, 0.013, 0.001) * height / 1.08
+			a[Mesh.ARRAY_NORMAL][i] = a[Mesh.ARRAY_NORMAL][i].lerp(b[Mesh.ARRAY_NORMAL][i], 1.3).normalized()
+		var m := ArrayMesh.new()
+		m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a)
+		m.surface_set_material(0, up.mesh.surface_get_material(0))
+		glad.mesh = m
+	up.get_parent().add_child(glad)
+	brows["glad"] = glad
+	for f: Array in pose_faces.values():  # a pose that smiles
+		if f[1] == "normal" and f[2] in ["smile", "grin"]:
+			f[1] = "glad"
+
+func poses() -> PackedStringArray:
+	return PackedStringArray(pose_faces.keys())
+
+func pose(pose_name: String, with_face := true) -> void:
+	skeleton.reset_bone_poses()
+	player.play(pose_name)
+	player.seek(0.0, true)
+	player.pause()
+	for n: String in _parts:
+		(_parts[n] as MeshInstance3D).visible = not n in away.get(pose_name, [])
+	if with_face:
+		var f: Array = pose_faces[pose_name]
+		face("eyes", f[0]); face("brow", f[1]); face("mouth", f[2])
+
+func face(kind: String, which: String) -> void:
+	if not faces.has(kind):
+		return
+	if which == "glad" and not faces[kind].has(which):
+		which = "up"
+	for n: String in faces[kind]:
+		(faces[kind][n] as MeshInstance3D).visible = n == which
+
+## The same hero a second time: one set of shapes and pictures is enough for both.
+func share(other: Hero) -> void:
+	var theirs := {}
+	for m: MeshInstance3D in other.skeleton.find_children("*", "MeshInstance3D", true, false):
+		theirs[String(m.name)] = m.mesh
+	for m: MeshInstance3D in skeleton.find_children("*", "MeshInstance3D", true, false):
+		m.mesh = theirs.get(String(m.name), m.mesh)
+
+func bone_place(bone: String) -> Vector3:
+	return skeleton.global_transform * skeleton.get_bone_global_pose(skeleton.find_bone(bone)).origin
+
+## The middle of the mouth in the street; it turns and nods with the head.
+func mouth_place() -> Vector3:
+	var m: Dictionary = faces["mouth"]
+	var one: MeshInstance3D = m.get("grin", m.values()[0])
+	var b := skeleton.find_bone("Head")
+	return skeleton.global_transform * skeleton.get_bone_global_pose(b) * skeleton.get_bone_global_rest(b).affine_inverse() * one.mesh.get_aabb().get_center()
+
+## Clay lets a little light in: the shade begins softly and the dents are shallow.
+func soften(dents := 0.55) -> void:
+	for m: MeshInstance3D in skeleton.find_children("*", "MeshInstance3D", true, false):
+		for i in m.mesh.get_surface_count():
+			var mat := m.mesh.surface_get_material(i) as BaseMaterial3D
+			if mat:
+				mat.diffuse_mode = BaseMaterial3D.DIFFUSE_LAMBERT_WRAP
+				mat.normal_scale = dents
+				mat.metallic_specular = 0.35
+
+## A hand follows a marker: the shoulder and the elbow work themselves out.
+func reach(side: String, to: Vector3) -> void:
+	if not hands.has(side):
+		var target := Marker3D.new()
+		var pole := Marker3D.new()
+		add_child(target)
+		add_child(pole)
+		pole.global_position = bone_place(side + "LowerArm") + global_basis * Vector3(0.5 if side == "Left" else -0.5, -0.3, -0.5)
+		var ik := TwoBoneIK3D.new()
+		skeleton.add_child(ik)
+		ik.set_setting_count(1)
+		ik.set_root_bone_name(0, side + "UpperArm")
+		ik.set_middle_bone_name(0, side + "LowerArm")
+		ik.set_end_bone_name(0, side + "Hand")
+		ik.set_target_node(0, ik.get_path_to(target))
+		ik.set_pole_node(0, ik.get_path_to(pole))
+		hands[side] = target
+		_iks[side] = ik
+	(hands[side] as Marker3D).global_position = to
+
+## Hair and cloak hang by themselves and stay out of the body.
+func hang(on := true) -> void:
+	if springs == null and on:
+		springs = SpringBoneSimulator3D.new()
+		skeleton.add_child(springs)
+		for c in [["Hips", 0.115, 0.30, Vector3(0, 0.02, 0)], ["Chest", 0.105, 0.26, Vector3(0, 0.02, 0)]]:
+			var col := SpringBoneCollisionCapsule3D.new()
+			col.radius = c[1]; col.height = c[2]
+			springs.add_child(col)
+			col.bone_name = c[0]; col.position_offset = c[3]
+		var roots := []
+		for i in skeleton.get_bone_count():
+			var n := skeleton.get_bone_name(i)
+			if n.begins_with("Cloak_") and n.ends_with("_0"):
+				roots.append(n)
+		springs.setting_count = roots.size()
+		for i in roots.size():
+			var r: String = roots[i]
+			springs.set_root_bone_name(i, r)
+			springs.set_end_bone_name(i, r.trim_suffix("0") + "3")
+			springs.set_stiffness(i, 1.2)
+			springs.set_drag(i, 0.5)
+			springs.set_gravity(i, 0.6)
+			springs.set_radius(i, 0.01)
+	if springs:
+		springs.active = on

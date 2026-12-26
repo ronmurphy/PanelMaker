@@ -1,0 +1,6 @@
+.godot/
+build/
+*.apk
+*.zip
+*.glb
+!app/sets/*.glb
