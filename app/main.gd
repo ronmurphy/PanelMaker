@@ -49,6 +49,7 @@ var _clone_shut := -1000
 var _went_back := -1000  ## when Android's Back was last dealt with
 var _back_frame := -10
 var _tale: Tale  ## a comic from a game night
+var _left := 0.0  ## when Android put the app aside
 var _awake := false  ## the kept panel is back; before that there is nothing to keep
 var _rail := Panel.new()
 var _tabs := {}
@@ -1155,6 +1156,12 @@ func _notification(what: int) -> void:
 		_back_frame = Engine.get_process_frames()
 	if what in [NOTIFICATION_APPLICATION_PAUSED, NOTIFICATION_APPLICATION_FOCUS_OUT, NOTIFICATION_WM_CLOSE_REQUEST]:
 		keep()
+	if what == NOTIFICATION_APPLICATION_PAUSED:
+		_left = Time.get_unix_time_from_system()
+	elif what == NOTIFICATION_APPLICATION_RESUMED and _left > 0 and absf(Time.get_unix_time_from_system() - _left) > 60:  # not after a look in the files
+		_left = 0.0
+		if _awake and not (is_instance_valid(_import) or is_instance_valid(_clone) or is_instance_valid(_tale)):
+			Update.look(self, true)
 
 func keep() -> void:
 	pages.keep()

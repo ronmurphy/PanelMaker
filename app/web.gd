@@ -1,7 +1,7 @@
 class_name Web
 extends Node
 ## Characters from the app's page on GitHub, tapped on the page Add, and the news that there is a newer Panel Maker (update.gd asks).
-## The app sends nothing: it only reads two small lists when it opens, and gets what somebody taps.
+## The app sends nothing: it only reads two small lists when it opens (the one with the newest version also when somebody comes back), and gets what somebody taps.
 ## After "--": "web=off" stays off the internet, "web=http://127.0.0.1:8000/" reads from there (test/web.sh).
 
 const FROM := "https://github.com/ronmurphy/PanelMaker/releases/"

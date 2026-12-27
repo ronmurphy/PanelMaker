@@ -1,1 +1,1 @@
-Updates now open in Android's own Files app, and Panel Maker no longer needs permission to install apps.
+Panel Maker now also looks for a new version when you come back to it, and tries again when the internet is slow to wake up.

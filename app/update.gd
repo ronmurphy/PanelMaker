@@ -1,6 +1,6 @@
 class_name Update
 extends Import
-## "A new Panel Maker is here": asked once when the app opens. Yes gets the APK and checks it, a copy goes into Download/Panel Maker,
+## "A new Panel Maker is here": asked when the app opens, or when somebody comes back to it after a while. Yes gets the APK and checks it, a copy goes into Download/Panel Maker,
 ## and "Open the folder" shows it in Android's Files: a tap there installs it. The app never installs anything itself: with the
 ## permission for that (REQUEST_INSTALL_PACKAGES) Google Play Protect calls an app harmful (DroidACP found out, and how to do it instead).
 ## After the update both copies go. Not now: asked again a day later.
@@ -9,6 +9,11 @@ const APK := "user://PanelMaker.apk"
 const LATER := "user://later.dat"  ## {version, at}
 const SHARED := "user://shared.dat"  ## {version, uri}: the copy in Download/Panel Maker
 const PAGE := "https://github.com/ronmurphy/PanelMaker/releases/latest"
+
+static var pauses := [4.0, 15.0]  ## seconds until the next try: a device that just woke up, or an app just brought back, has no internet yet
+static var _looking := false
+static var _looked := 0.0  ## when GitHub answered last
+static var _told := ""  ## the version asked about since the app started: coming back doesn't ask again
 
 var news := {}  ## {version, size, sha256, notes}
 
@@ -24,14 +29,29 @@ static func newer(a: String, b: String) -> bool:
 			return x > y
 	return false
 
-## Looks once, and asks when there is something.
-static func look(desk_: Control) -> void:
+## Looks once, and asks when there is something. back: somebody came back to the app, and it looks again if the last time is a while ago.
+static func look(desk_: Control, back := false) -> void:
+	if _looking or (back and absf(Time.get_unix_time_from_system() - _looked) < 900):
+		return
+	_looking = true
+	await _look(desk_, back)
+	_looking = false
+
+static func _look(desk_: Control, back: bool) -> void:
 	var web: Web = desk_.web
 	_tidy()
 	if not web.on or not (OS.has_feature("android") or web.trying):
 		return
 	var j := JSON.new()
-	if j.parse(await web.text(web.from + "latest/download/version.json")) != OK or not j.data is Dictionary or not j.data.has_all(["version", "size", "sha256"]):
+	var t := await web.text(web.from + "latest/download/version.json")
+	for wait: float in pauses:
+		if t == "":
+			await desk_.get_tree().create_timer(wait).timeout
+			t = await web.text(web.from + "latest/download/version.json")
+	if j.parse(t) != OK or not j.data is Dictionary or not j.data.has_all(["version", "size", "sha256"]):
+		return
+	_looked = Time.get_unix_time_from_system()
+	if back and _told == str(j.data.version):
 		return
 	if not newer(str(j.data.version), mine()):
 		if FileAccess.file_exists(APK):  # it's this one, installed
@@ -41,10 +61,11 @@ static func look(desk_: Control) -> void:
 	var l: Variant = f.get_var() if f else null
 	if l is Dictionary and l.get("version") == j.data.version and absf(Time.get_unix_time_from_system() - l.get("at", 0.0)) < 72000:
 		return
-	while desk_._busy or not desk_._awake or web._running or is_instance_valid(desk_._import) or is_instance_valid(desk_._clone):
+	while desk_._busy or not desk_._awake or web._running or is_instance_valid(desk_._import) or is_instance_valid(desk_._clone) or is_instance_valid(desk_._tale):
 		await desk_.get_tree().create_timer(0.5).timeout
 	var u := Update.new(desk_)
 	u.news = j.data
+	_told = str(j.data.version)
 	desk_._import = u
 	desk_.add_child(u)
 	if u._whole():

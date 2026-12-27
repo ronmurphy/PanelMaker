@@ -15,7 +15,7 @@ On an Android phone or tablet, open [the newest version](https://github.com/ronm
 ## The characters
 The app has no characters inside it. On the first start it shows who there is: tap a face, and they are downloaded and walk in. They come from [the characters release](https://github.com/ronmurphy/PanelMaker/releases/tag/characters), and can also be unzipped by hand and brought in with **Import a folder**. For grown-ups: the zombie has a torn shirt with a few ribs showing.
 
-The app sends nothing about you anywhere. It reads two small lists from this page when it opens, and downloads what you tap.
+The app sends nothing about you anywhere. It reads two small lists from this page when it opens or when you come back to it, and downloads what you tap.
 
 ## Run it
     godot --path app
