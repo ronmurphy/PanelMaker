@@ -1,1 +1,1 @@
-Panel Maker now also looks for a new version when you come back to it, and tries again when the internet is slow to wake up.
+In a comic from a game night, a hero without a model is now played by the model of their class, and one button gets the ones you don't have yet.

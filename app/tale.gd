@@ -10,11 +10,12 @@ const ROLES := {  # what somebody does in a moment -> the poses for it, the best
 	guard = ["Guard", "Threaten", "Stand", "Tilt"], threat = ["Threaten", "Attack", "Reach", "Guard", "Point"], cheer = ["Cheer", "Laugh", "Paw"],
 	walk = ["Walk", "Shamble", "Sit"], talk = ["Laugh", "Wave", "Stand", "Tilt"], oops = ["Shy", "Hurt", "LookAside"]}
 const MONSTERS := ["Goblin", "Bandit", "Skeleton", "Zombie"]
+const FOLK := ["Tinkerer", "Dragonborn"]  ## no one's stand-in while there are others: a robot and a dragon
 const KINDS := {undead = ["Skeleton", "Zombie"], humanoid = ["Bandit", "Goblin"], fey = ["Goblin", "Bandit"], fiend = ["Zombie", "Goblin"]}
 const BODIES := 7  ## read and waiting, at most: each takes much of a phone's memory
 const DRAFT := 900
 const DRAFTS := 12  ## large ones at a time; every moment keeps a small one
-## Who has no model of their own is a hero in other colours, never a monster.
+## Two of one class, or a hero nothing is known of when all are taken: a hero in other colours, never a monster.
 const LOOKS := [{hair = "2a2320", cloak = "8c2430", clothes = "5c2a2a", leather = "3e2a1e", skin = "a9714e"}, {hair = "e2c178", cloak = "2f7f7a", clothes = "2c5a5a", leather = "6a4a2c", skin = "f0c3a0"},
 	{hair = "17161c", cloak = "6a3a8c", clothes = "43285c", leather = "4a3040", skin = "7a4a32"}, {hair = "d9d6d0", cloak = "c08a2c", clothes = "7a5520", leather = "54402c", skin = "e6b594"},
 	{hair = "6e2f1a", cloak = "3f6fa8", clothes = "2f4668", leather = "4c3626", skin = "c98d6d"}, {hair = "4a3222", cloak = "5f7a2e", clothes = "46552a", leather = "38302a", skin = "8d5a3c"},
@@ -31,11 +32,14 @@ var leaf := 0  ## which one that is
 var everything := false  ## the list shows every moment, not only the best
 var at := 0  ## Slide: the moment under the knob
 var plays := {}  ## a name in the night -> who plays them: a hero's file name, "" for nobody
+var wants := {}  ## who has no model of their own here -> the character that fits, also when it isn't here yet: by name, else a hero's class or the kind of monster
 var places := {}  ## a map's number -> {place, light}
 var working := false
 var view := Comic.new()
 var _night := {}
+var _looks := {}  ## Nights.looks
 var _before := "list"  ## where Back goes from "cast"
+var _choosing := ""  ## for whom somebody is being picked on "cast"
 var _gone := false
 var _pressed := -1000
 var _stage := Stage.new()
@@ -44,6 +48,7 @@ var _smalls := {}  ## a moment's number -> its small picture
 var _asked := []  ## moments to draw, the most wanted first
 var _states := {}  ## a moment's number -> its panel, as main.gd's state()
 var _drawing := false
+var resting := true  ## between two pictures: somebody from the internet may come in (web.gd)
 var _slider := Control.new()
 var _scroll := ScrollContainer.new()
 var _list := VBoxContainer.new()
@@ -101,6 +106,8 @@ func _ready() -> void:
 	view.page = Comic.fresh()
 	view.picked.connect(func(_i: int) -> void: _chose())
 	resized.connect(place)
+	desk.web.moved.connect(_getting)
+	desk.web.over.connect(_arrived)
 	nights()
 
 func _unhandled_key_input(e: InputEvent) -> void:
@@ -214,6 +221,7 @@ func place() -> void:
 func show_step(s: String) -> void:
 	var same := s == step
 	step = s
+	_choosing = ""
 	_two.List.set_pressed_no_signal(s != "slide")
 	_two.Slide.set_pressed_no_signal(s == "slide")
 	for c in _list.get_children():
@@ -307,7 +315,9 @@ func open(n: Dictionary) -> void:
 	tell("One moment...", 0)
 	for i in 3:
 		await get_tree().process_frame
-	all = Nights.moments(Nights.read(n.path))
+	var events := Nights.read(n.path)
+	all = Nights.moments(events)
+	_looks = Nights.looks(events)
 	tell("")
 	if all.is_empty():
 		tell("Nothing happened in that night that could be a picture.", 5)
@@ -321,6 +331,7 @@ func open(n: Dictionary) -> void:
 	_drop_extras()
 	at = 0
 	plays.clear()
+	wants.clear()
 	places.clear()
 	_forget_drawings()
 	for i: int in Nights.best(all, 5):
@@ -337,53 +348,159 @@ func _find_players() -> void:
 	var here := {}  # "goblin" -> "Goblin"
 	for k: String in desk._known():
 		here[Nights.plain(desk._body(k))] = desk._base(k)
-	for c: String in Paint.clones():
+	var clones := Paint.kept_clones()
+	for c: String in clones:
 		if desk._any_style(c) != "":
-			here[Nights.plain(Paint.clones()[c].name)] = c
-	var spare := here.values().filter(func(k: String) -> bool: return not k in MONSTERS and not "~" in k and not k in ["Calico", "Ginger"])
+			here[Nights.plain(clones[c].name)] = c
+	var heroes := here.values().filter(func(k: String) -> bool: return not k in MONSTERS + FOLK and not "~" in k and not k in ["Calico", "Ginger"])
+	var spare := heroes.filter(func(k: String) -> bool: return k in Nights.CLASSES) + heroes.filter(func(k: String) -> bool: return not k in Nights.CLASSES)
+	if spare.is_empty():
+		spare = here.values().filter(func(k: String) -> bool: return k in FOLK)
 	var bodies := spare.duplicate()
+	var far := {}  # who could be had, the same way
+	for p: Dictionary in desk.web.people:
+		if not desk.web._here(p.name):
+			far[Nights.plain(p.name)] = p.name
 	var folk := {}
+	var before := {}  # a stand-in kept with an earlier comic: only until there is somebody of the class
 	for m: Dictionary in all:
 		for c: Dictionary in m.cast:
 			if not folk.has(c.name) or c.art + c.type != "":
 				folk[c.name] = c
-	for named: bool in [true, false]:  # who has a model of their own first; then the stand-ins
+	for turn: String in ["own", "class", "any"]:  # who has a model of their own first, then those there is one of their class for; then the stand-ins
 		for n: String in folk:
 			if plays.has(n):
 				continue
 			var c: Dictionary = folk[n]
 			var me := Nights.plain(n)
-			var key := ""
-			if here.has(me):
-				key = here[me]
-			elif here.has(Nights.plain(n.get_slice(" ", 0))) and c.hero:
-				key = here[Nights.plain(n.get_slice(" ", 0))]
-			elif not c.hero:
-				for h: String in here:
-					if h.length() > 2 and (h in me or h in Nights.plain(c.art)):
-						key = here[h]
-			if named:
-				if key != "":
-					plays[n] = key
-					spare.erase(key)
-				continue
-			if c.hero and spare.is_empty() and not bodies.is_empty():
-				plays[n] = _stand_in(n, bodies)
-				continue
-			var from: Array = spare if c.hero and spare else KINDS.get(c.type.to_lower(), MONSTERS).filter(func(k: String) -> bool: return k in here.values())
-			if from.is_empty():
-				from = here.values()
-			var used := func(k: String) -> int: return plays.values().count(k)
-			plays[n] = from.reduce(func(a: String, b: String) -> String: return b if used.call(b) < used.call(a) else a)  # whoever is in it least
-			if c.hero:
-				spare.erase(plays[n])
+			match turn:
+				"own":
+					var key := _named(n, c, here)
+					if c.hero and _looks.has(me) and desk._body(key) != _looks[me] and _made_up(clones.get(key, {})):
+						before[n] = key
+					elif key != "":
+						plays[n] = key
+						spare.erase(key)
+					elif _named(n, c, far) != "":
+						wants[n] = _named(n, c, far)
+				"class":
+					if not c.hero or not _looks.has(me):
+						continue
+					var look: String = _looks[me]
+					wants.get_or_add(n, look)
+					if look in here.values():
+						plays[n] = _stand_in(n, [look]) if look in plays.values() else look
+						spare.erase(look)
+					elif before.has(n):
+						plays[n] = before[n]
+				"any":
+					if c.hero and spare.is_empty() and not bodies.is_empty():
+						plays[n] = _stand_in(n, bodies)
+						continue
+					var from: Array = spare if c.hero and spare else KINDS.get(c.type.to_lower(), MONSTERS).filter(func(k: String) -> bool: return k in here.values())
+					if from.is_empty() and not c.hero:
+						var fits: String = KINDS.get(c.type.to_lower(), MONSTERS)[0]
+						if fits in far.values():
+							wants.get_or_add(n, fits)
+						from = here.values().filter(func(k: String) -> bool: return k in MONSTERS)
+					if from.is_empty():
+						from = here.values()
+					var used := func(k: String) -> int: return plays.values().count(k)
+					plays[n] = from.reduce(func(a: String, b: String) -> String: return b if used.call(b) < used.call(a) else a)  # whoever is in it least
+					if c.hero:
+						spare.erase(plays[n])
+	var in_order := {}  # also when somebody was cast again
+	for n: String in folk:
+		in_order[n] = plays[n]
+	plays = in_order
+
+## Whose name this is, among these ("goblin" -> "Goblin"), or "".
+static func _named(n: String, c: Dictionary, these: Dictionary) -> String:
+	var me := Nights.plain(n)
+	var first := Nights.plain(n.get_slice(" ", 0))
+	if these.has(me):
+		return these[me]
+	if c.hero:
+		return these.get(first, "")
+	var key := ""
+	var words: PackedStringArray = (n + " " + c.art).to_lower().replace("_", " ").replace("(", " ").replace(")", " ").split(" ")
+	for h: String in these:
+		if h.length() > 2 and (h in me or h in Nights.plain(c.art)) and (not h.capitalize() in Nights.CLASSES or h in words):  # a monkey is no monk
+			key = these[h]
+	return key
+
+## This page thought of these colours, not the player.
+static func _made_up(clone: Dictionary) -> bool:
+	return not clone.get("colors", {}).is_empty() and LOOKS.any(func(l: Dictionary) -> bool:
+		return clone.colors.keys().all(func(part: String) -> bool: return Color(l.get(Paint.ROLES.get(part, ""), "00000000")) == clone.colors[part]))
 
 ## A hero in other colours, with this one's name. Kept as a clone only when a picture with them is kept.
 func _stand_in(n: String, bodies: Array) -> String:
 	var used := func(b: String) -> int: return plays.values().filter(func(k: String) -> bool: return desk._body(k) == b).size()
 	var key := Paint.free_key(bodies.reduce(func(a: String, b: String) -> String: return b if used.call(b) < used.call(a) else a))
-	Paint.extra[key] = {name = Nights.short(n), colors = {}, look = LOOKS[Paint.extra.size() % LOOKS.size()]}  # which parts there are, the file says (_body)
+	var look: Dictionary = LOOKS[Paint.extra.size() % LOOKS.size()]
+	if desk._body(key) in FOLK:
+		look = Paint.PALETTES.values()[(Paint.extra.size() + 1) % Paint.PALETTES.size()]  # a dragon isn't pink
+	Paint.extra[key] = {name = Nights.short(n), colors = {}, look = look}  # which parts there are, the file says (_body)
 	return key
+
+# ---- who fits better, but isn't on this device yet
+
+func _missing() -> Array:
+	return desk.web.people.filter(func(p: Dictionary) -> bool: return p.name in wants.values() and not desk.web._here(p.name))
+
+## One button gets them; "Who and where" also says who they are for. Nothing comes by itself.
+func _offer(whom: bool) -> void:
+	var some := _missing()
+	if some.is_empty():
+		return
+	var names := some.map(func(p: Dictionary) -> String: return p.name)
+	var b := _add("", func() -> void:
+		tell("")
+		for n: String in names:
+			desk.web.want(n, false)
+		_getting(), whom)
+	b.name = "Get"
+	b.add_theme_color_override("font_disabled_color", desk.INK)  # how far it is, one wants to read
+	_getting()
+	if not whom:
+		return
+	var whose := wants.keys().filter(func(n: String) -> bool: return wants[n] in names).map(func(n: String) -> String: return Nights.short(n) if Nights.plain(wants[n]) in Nights.plain(n) else "%s (%s)" % [Nights.short(n), wants[n]])
+	_small("There are models for " + (whose[0] if whose.size() == 1 else ", ".join(whose.slice(0, -1)) + " and " + whose[-1]))
+
+func _getting() -> void:
+	var b := _list.get_node_or_null("Get") as Button
+	if b == null:
+		return
+	var some := _missing()
+	var names := some.map(func(p: Dictionary) -> String: return p.name)
+	var web: Web = desk.web
+	b.disabled = names.any(func(n: String) -> bool: return n == web.now or n in web.queue)
+	if b.disabled:
+		b.text = "Getting %s: %d%%" % [web.now, web.part * 100] if web.now in names else "Waiting"
+	else:
+		b.text = "Get %s (%s)" % [" and ".join(names) if names.size() < 3 else "%d characters who fit" % names.size(), Web.mb(some.reduce(func(sum: float, p: Dictionary) -> float: return sum + p.size, 0.0))]
+
+## Somebody is here now, or it went wrong. Whoever waited for them is played by them, unless the player chose somebody else.
+func _arrived(who: String, wrong: String) -> void:
+	while working:
+		await get_tree().process_frame
+	if _gone or all.is_empty() or step == "nights":
+		return
+	if wrong != "":
+		tell(wrong, 7)
+		_getting()
+	elif who in wants.values():
+		tell("%s is here." % who, 2.5)
+		for n: String in wants:
+			if wants[n] == who and desk._body(plays.get(n, "")) != who:
+				plays.erase(n)
+		_find_players()
+		_forget_drawings()
+		if _choosing != "":
+			_choose_player(_choosing)
+		else:
+			show_step(step)
 
 func _face(k: String) -> Texture2D:
 	if k == "":
@@ -407,6 +524,7 @@ func _cast_page() -> void:
 	for n: String in plays:
 		g.add_child(_card(Nights.short(n), _face(plays[n]), false, _choose_player.bind(n)))
 	_list.add_child(g)
+	_offer(true)
 	var maps := {}
 	for m: Dictionary in all:
 		maps[m.map.n] = m.map.name if m.map.name != "" else "Where it happens"
@@ -433,16 +551,18 @@ func _cast_page() -> void:
 	_add("Done", back, true)
 
 func _choose_player(n: String) -> void:
+	_choosing = n
 	for c in _list.get_children():
 		_list.remove_child(c)
 		c.queue_free()
 	_line("Who plays %s?" % n)
 	var g := GridContainer.new()
 	g.columns = maxi(3, int(minf(size.x, 720) / 112))
-	var who: Array = desk._known().map(func(k: String) -> String: return desk._base(k)) + Paint.clones().keys().filter(func(k: String) -> bool: return desk._any_style(k) != "")
+	var who: Array = desk._known().map(func(k: String) -> String: return desk._base(k)) + Paint.clones().keys().filter(func(k: String) -> bool: return desk._any_style(k) != "" and (not Paint.extra.has(k) or k in plays.values()))
 	for k: String in who + [""]:
 		g.add_child(_card(desk._title(k) if k != "" else "Leave out", _face(k), plays[n] == k, func() -> void:
 			plays[n] = k
+			wants.erase(n)
 			_forget_drawings()
 			show_step("cast")))
 	_list.add_child(g)
@@ -474,6 +594,7 @@ func _list_page() -> void:
 	_add("Who and where", func() -> void:
 		_before = "list"
 		show_step("cast"))
+	_offer(false)
 	var shown := range(all.size()) if everything else Nights.best(all, 24)
 	var full := shown.all(func(i: int) -> bool: return ticked.has(i))
 	_add("Untick everything" if full else "Tick everything", func() -> void:
@@ -854,6 +975,12 @@ func _draw_them() -> void:
 		return
 	_drawing = true
 	while not _asked.is_empty() and not _gone and not working:
+		resting = true
+		while (desk._busy or desk.web.knocking) and not _gone and not working:  # somebody arrives, and has pictures made too: one at a time
+			await get_tree().process_frame
+		resting = false
+		if _asked.is_empty() or _gone or working:
+			break
 		var i: int = _asked.pop_front()
 		var s := panel_of(i)
 		await _set_up(s)
@@ -880,6 +1007,7 @@ func _draw_them() -> void:
 		view.queue_redraw()
 		await get_tree().process_frame
 	_drawing = false
+	resting = true
 
 ## A moment as a panel, the way main.gd keeps one, so that it can be opened and changed there.
 func panel_of(i: int) -> Dictionary:
@@ -1012,7 +1140,7 @@ func _keep() -> bool:
 	if working:
 		return false
 	working = true
-	while _drawing:
+	while _drawing or desk._busy:
 		await get_tree().process_frame
 	_stow()
 	var old: Dictionary = desk.pages.view.page

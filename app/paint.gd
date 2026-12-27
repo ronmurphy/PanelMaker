@@ -13,7 +13,7 @@ const PALETTES := {
 	"Stone": {skin = "9a9790", hair = "b5b2aa", armor = "807d77", cloak = "6c6963", clothes = "6c6963", shirt = "8d8a83", leather = "55524d", metal = "a09d95", glow = "d8d5cc", eyes = "d0cdc4", bones = "a8a59d", fur = "9a9790", white = "c2bfb8", dark = "5c5954", orange = "85827b"},
 }
 const ROLES := {Skin = "skin", Hair = "hair", Armor = "armor", Cloak = "cloak", Hood = "cloak", Cloth = "cloak", Clothes = "clothes", Vest = "clothes", Book = "clothes", Scabbard = "clothes", Shirt = "shirt",
-	Leather = "leather", Boots = "leather", Pants = "leather", Ears = "clothes", Metal = "metal", Gold = "metal", Glow = "glow", Eyes = "eyes", Bones = "bones", Fur = "fur", White = "white", Dark = "dark", Orange = "orange"}
+	Leather = "leather", Boots = "leather", Pants = "leather", Ears = "clothes", Metal = "metal", Gold = "metal", Glow = "glow", Eyes = "eyes", Bones = "bones", Horns = "bones", Antlers = "bones", Leaves = "cloak", Headband = "cloak", Panel = "dark", Trim = "metal", Joints = "dark", Belly = "shirt", Fins = "orange", Bolt = "glow", Fur = "fur", White = "white", Dark = "dark", Orange = "orange"}
 const CLONES := "user://clones.dat"
 
 ## The parts of a hero one can paint; "_" holds colours that always stay (a cat's nose).

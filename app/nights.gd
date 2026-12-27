@@ -92,6 +92,67 @@ static func plain(n: String) -> String:
 			out += c
 	return out
 
+# ---- what the heroes are
+
+const CLASSES := ["Barbarian", "Bard", "Cleric", "Druid", "Fighter", "Monk", "Paladin", "Ranger", "Rogue", "Sorcerer", "Warlock", "Wizard"]
+## A player's own copy tells only their own class. The others show it: by what only they do, else by what they carry; the first that fits.
+const DOES := [["Barbarian", ["rage", "reckless attack"]], ["Bard", ["vicious mockery", "bardic inspiration", "dissonant whispers"]], ["Rogue", ["sneak attack", "cunning action"]],
+	["Monk", ["flurry of blows", "stunning strike"]], ["Paladin", ["lay on hands", "divine smite"]], ["Druid", ["wild shape", "shillelagh", "thorn whip", "produce flame", "moonbeam"]],
+	["Warlock", ["eldritch blast", "hex", "armor of agathys"]], ["Ranger", ["hunter's mark"]], ["Cleric", ["sacred flame", "spiritual weapon", "guiding bolt", "toll the dead", "spirit guardians", "turn undead"]],
+	["Sorcerer", ["chaos bolt", "sorcerous burst"]], ["Fighter", ["second wind", "action surge"]], ["Wizard", ["fire bolt", "magic missile", "ray of frost", "fireball"]]]
+const CARRIES := [["Bard", ["lute", "lyre", "flute", "drum", "viol", "pan flute", "shawm"]], ["Druid", ["druidic focus", "sprig of mistletoe"]], ["Wizard", ["arcane focus", "spellbook", "wand", "robe"]],
+	["Cleric", ["holy symbol", "mace", "warhammer"]], ["Barbarian", ["greataxe"]], ["Ranger", ["longbow"]], ["Rogue", ["thieves' tools", "rapier", "shortsword"]],
+	["Wizard", ["quarterstaff"]], ["Fighter", ["longsword", "greatsword", "battleaxe", "shield", "chain mail", "splint", "plate"]]]
+
+## The character that looks most like each hero, by their plain name: "Wizard", or "Dragonborn" and "Tinkerer" for a dragonborn and a warforged.
+static func looks(events: Array) -> Dictionary:
+	var told := {}
+	var does := {}
+	var has := {}
+	for e: Dictionary in events:
+		match str(e.get("k", "")):
+			"players":
+				for n: Variant in _list(e.get("list")):
+					if not str(n).ends_with(" (DM)"):
+						does.get_or_add(plain(str(n)), " ")
+			"hero":
+				told[plain(str(e.get("who", "")))] = look_of(str(e.get("kin", "")), _list(e.get("cls")))
+			"gear":
+				has[plain(str(e.get("who", "")))] = " %s " % "  ".join(_list(e.get("worn")).map(func(w: Variant) -> String: return str(w).to_lower()))
+			"log":
+				var l := _dict(e.get("e"))
+				for who: String in [str(l.get("from", "")), str(l.get("who", ""))]:
+					var i := who.rfind(" (")  # "Longsword (Se'rah)"
+					var n := plain(who.substr(i + 2) if i > 0 else who)
+					if does.has(n):
+						does[n] += "%s  %s  %s  %s  " % [who.left(i) if i > 0 else "", l.get("attack", ""), l.get("name", ""), l.get("what", "")]
+	var out := {}
+	for n: String in does:
+		out[n] = told.get(n, "")
+		var did: String = does[n].to_lower().replace("’", "'").replace(",", " ")
+		for by: Array in [[DOES, did], [CARRIES, has.get(n, "").replace("’", "'").replace(",", " ") + did]]:
+			for c: Array in by[0]:
+				if out[n] == "" and c[1].any(func(w: String) -> bool: return " %s " % w in by[1]):
+					out[n] = c[0]
+		if out[n] == "":
+			out.erase(n)
+	return out
+
+static func look_of(kin: String, cls: Array) -> String:
+	if "dragonborn" in kin.to_lower():
+		return "Dragonborn"
+	if "warforged" in kin.to_lower():
+		return "Tinkerer"
+	var out := ""
+	var most := -1
+	for c: Variant in cls:  # "Rogue 3": the one with the most levels
+		var level := int(str(c).get_slice(" ", str(c).get_slice_count(" ") - 1))
+		for n: String in CLASSES + ["Artificer"]:
+			if n.to_lower() in str(c).to_lower() and level > most:
+				most = level
+				out = n
+	return "Tinkerer" if out == "Artificer" else out
+
 ## Every moment that can be a picture, in the order it happened:
 ## {t, time, title, sub, sign ("heart", "crit", "down", "up", ""), score, map, light, cast = [{name, hero, art, type, does, col}]}
 static func moments(events: Array) -> Array:

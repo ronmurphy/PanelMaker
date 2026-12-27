@@ -883,7 +883,10 @@ func _cell(t: String, pic: Texture2D, on: bool, do: Callable) -> void:
 		else:
 			StageMap.draw_portrait(b, pic, mid, 19, GOLD if on else CARD)
 		var f := b.get_theme_default_font()
-		b.draw_string(f, Vector2(1, 58), t, HORIZONTAL_ALIGNMENT_CENTER, b.size.x - 2, 12 if b.size.x >= 54 else 11, ink))
+		var high := 12 if b.size.x >= 54 else 11
+		while high > 9 and f.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, high).x > b.size.x - 2:  # "Barbarian" is a little wider than a face
+			high -= 1
+		b.draw_string(f, Vector2(1, 58), t, HORIZONTAL_ALIGNMENT_CENTER, b.size.x - 2, high, ink))
 	_row.add_child(b)
 
 func choose(i: int) -> void:
@@ -912,7 +915,7 @@ func _known() -> Array:
 		for n in DirAccess.get_files_at(HEROES):
 			if n.ends_with(".glb"):
 				var k := _any_style(n.trim_suffix(".glb"), 2)
-				if not k in all:
+				if k != "" and not k in all:
 					all.append(k)
 	return all
 
@@ -939,8 +942,9 @@ static func _key(hero_name: String, style: int) -> String:
 	return _file(hero_name.validate_filename().replace("@", "").replace("~", ""), style)
 
 static func _has(key: String) -> bool:
-	return FileAccess.file_exists(_glb(key)) and (not "~" in key or Paint.clones().has(_base(key)))
+	return FileAccess.file_exists(_glb(key)) and FileAccess.get_size(_glb(key)) > 0 and (not "~" in key or Paint.clones().has(_base(key)))
 
+## (An empty file is nobody: the device went off while they were being kept. They can be had again.)
 ## This hero's file in that style, or in another when it isn't there; "" when there is none.
 static func _any_style(key: String, style := _style_of(key)) -> String:
 	for s: int in [style, 2, 1, 3]:

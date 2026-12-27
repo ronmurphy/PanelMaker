@@ -4,6 +4,9 @@ extends Node
 ## The app sends nothing: it only reads two small lists when it opens (the one with the newest version also when somebody comes back), and gets what somebody taps.
 ## After "--": "web=off" stays off the internet, "web=http://127.0.0.1:8000/" reads from there (test/web.sh).
 
+signal moved  ## more of somebody is here
+signal over(who: String, wrong: String)  ## somebody is here, or what went wrong
+
 const FROM := "https://github.com/ronmurphy/PanelMaker/releases/"
 const LIST := "user://web.json"  ## the list as it was last, for when there is no internet
 const GOT := "user://got.dat"  ## name -> which zip they came from, to see that there is a newer one
@@ -20,6 +23,7 @@ var people: Array = []  ## [{name, type, zip, size, sha256, files, face}]
 var faces := {}  ## name -> [the picture, the same in gray]
 var now := ""  ## who is on the way
 var part := 0.0  ## how much of them is here
+var knocking := false  ## somebody is here and waits for the page to finish its picture
 var queue: Array[String] = []
 var _coming := []  ## they were tapped: they walk in
 var _got := {}
@@ -119,6 +123,7 @@ func _run() -> void:
 		now = queue.pop_front()
 		part = 0.0
 		desk.far_moved()
+		moved.emit()
 		var who := now
 		var wrong := await _bring(people.filter(func(p: Dictionary) -> bool: return p.name == who)[0])
 		now = ""
@@ -127,8 +132,10 @@ func _run() -> void:
 			_coming.clear()
 			desk.far_changed()
 			desk.tell(wrong, 7)
+			over.emit(who, wrong)
 			break
 		desk.far_changed()
+		over.emit(who, "")
 		if who in _coming and desk.can_come():
 			desk.tell("")
 			await desk.add(desk._any_style(desk._key(who, 2)))
@@ -143,15 +150,18 @@ func _run() -> void:
 func _bring(p: Dictionary) -> String:
 	var wrong := await file(from + "download/characters/" + str(p.zip).get_file(), PART, p.size, p.sha256, func(x: float) -> void:
 		part = x
-		desk.far_moved())
+		desk.far_moved()
+		moved.emit())
 	if wrong != "":
 		return wrong
 	var z := ZIPReader.new()
 	if z.open(PART) != OK:
 		return "%s didn't arrive whole. Tap to try again." % p.name
 	for f: Dictionary in p.files:
-		while desk._busy or is_instance_valid(desk._import) or is_instance_valid(desk._clone):
+		knocking = true
+		while desk._busy or is_instance_valid(desk._import) or is_instance_valid(desk._clone) or (is_instance_valid(desk._tale) and (desk._tale.working or not desk._tale.resting)):
 			await get_tree().process_frame
+		knocking = false
 		var out := FileAccess.open(ONE, FileAccess.WRITE)
 		var whole := out != null and out.store_buffer(z.read_file(f.name))
 		if out:
