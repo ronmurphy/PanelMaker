@@ -63,6 +63,7 @@ var hero: Hero:  ## the chosen one's
 var balloon: Balloon:
 	get: return people[chosen].balloon if chosen < people.size() else _none
 var _none := Balloon.new()
+var over := Control.new()  ## over the scene and under its balloons: a frame's shape (main.gd); never in the saved picture
 var _ring := Control.new()  ## under the chosen one's feet; never in the saved picture
 var place := "Archway"  ## one of PLACES
 var lit := AS_MADE  ## or one of LIGHTS; it stays when the place changes
@@ -91,6 +92,8 @@ func _ready() -> void:
 	vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	vp.gui_disable_input = true
 	add_child(vp)
+	over.mouse_filter = MOUSE_FILTER_IGNORE
+	vp.add_child(over)  # before any balloon: they lie on top of it
 	go(place)
 	cam.fov = 28
 	vp.add_child(cam)
@@ -294,6 +297,7 @@ func _fit() -> void:
 
 func redraw() -> void:
 	_ring.queue_redraw()
+	over.queue_redraw()
 	for p in people:
 		p.balloon.queue_redraw()
 	if not _saving and not _is_trying:
@@ -415,6 +419,8 @@ func _shoot(big: Vector2i) -> Image:
 	_saving = true
 	OS.low_processor_usage_mode = false  # else no frame is drawn while nothing on the page changes
 	var before := vp.size
+	var shaped := over.visible
+	over.visible = false
 	vp.size = big
 	for p in people:
 		p.balloon.queue_redraw()
@@ -425,6 +431,7 @@ func _shoot(big: Vector2i) -> Image:
 	var img := vp.get_texture().get_image()
 	OS.low_processor_usage_mode = true
 	vp.size = before
+	over.visible = shaped
 	_saving = false
 	_fit()
 	return img

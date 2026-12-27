@@ -46,6 +46,8 @@ var _here := false  ## on the page Add: who is in the scene, instead of who can 
 var _clones := ""  ## on the page Add: whose clones are shown, instead of everybody
 var _clone: CloneMaker
 var _clone_shut := -1000
+var _went_back := -1000  ## when Android's Back was last dealt with
+var _back_frame := -10
 var _tale: Tale  ## a comic from a game night
 var _awake := false  ## the kept panel is back; before that there is nothing to keep
 var _rail := Panel.new()
@@ -59,7 +61,11 @@ var making := "Panel"  ## or "Page"
 var pages: Pages
 var _switch := {}  ## Panel | Page
 var _switch_back := Panel.new()
-var _goes_to := {}  ## the page and frame a panel was opened from
+var _goes_to := {}  ## the scene here belongs to a page: {page, frame, tab, shape, wide, first: as it was, mine: the panel that was here before}
+var _aside := {}  ## that panel, waiting for Panel to be tapped again: {state, back}
+var _asked := {}  ## Back was tapped with this scene, which isn't on the page
+var _out: Button  ## back to the page, without a change
+var _where := Label.new()  ## which frame it is
 var _open := VBoxContainer.new()  ## nobody is known yet: a file or a folder
 var _import: Import  ## the question while a folder comes in
 var web: Web  ## characters that can be had from the internet
@@ -106,6 +112,13 @@ func _ready() -> void:
 	add_child(_undo)
 	_save = _button("Save", save, true)
 	add_child(_save)
+	_out = _button("Back", leave_frame)
+	add_child(_out)
+	_where.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_where.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	add_child(_where)
+	stage.over.visible = false
+	stage.over.draw.connect(_draw_shape)
 	_tray.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	_tray.scroll_deadzone = 10  # a tap that trembles is still a tap
 	add_child(_tray)
@@ -187,6 +200,18 @@ func _arrange() -> void:
 	for n: Control in [_rail, _undo, _save, _switch_back] + _switch.values():
 		n.visible = not typing
 	var paging := making == "Page"
+	var going := not paging and not _goes_to.is_empty()  # a frame's scene: back to its page, or into it
+	for n: Control in [_switch_back] + _switch.values():
+		n.visible = not typing and not going
+	var tall := not upright and r.size.y >= 500
+	_out.visible = going and not typing
+	_out.text = "Back, change nothing" if tall else "Back"
+	_where.visible = going and not typing and tall
+	_where.text = "Frame %d" % (_goes_to.get("frame", 0) + 1)
+	_save.text = "Save" if not going else "Put on page" if upright else "Put it on the page"
+	if stage.over.visible != going:
+		stage.over.visible = going
+		stage.redraw()
 	var tabs: Array = Pages.TABS if paging else TABS
 	for t: String in _tabs:
 		_tabs[t].visible = t in tabs and not typing
@@ -196,8 +221,10 @@ func _arrange() -> void:
 	if upright:
 		var y := r.position.y + 8
 		_put_switch(r.position.x + 12, y, 144, 44)
-		_put(_undo, r.end.x - 172, y, 76, 44)
-		_put(_save, r.end.x - 88, y, 76, 44)
+		var gold := 124.0 if going else 76.0
+		_put(_out, r.position.x + 12, y, 76, 44)
+		_put(_undo, r.end.x - gold - 96, y, 76, 44)
+		_put(_save, r.end.x - gold - 12, y, gold, 44)
 		var foot := 0.0 if typing else 64.0
 		y += 0.0 if typing else 54.0
 		var row := 0.0 if typing or paging else _row_high(r.size.x - 24)
@@ -220,6 +247,7 @@ func _arrange() -> void:
 		var tray := clampf(r.size.x * 0.24, 230, 320)
 		var h := minf(52, (r.size.y - 16) / 7 - 6)
 		_put_switch(r.position.x + 4, r.position.y + 8, 96, h)
+		_put(_where, r.position.x + 4, r.position.y + 8, 96, h)
 		_put(_rail, 0, 0, r.position.x + rail, size.y)
 		for i in tabs.size():
 			_put(_tabs[tabs[i]], r.position.x + 8, r.position.y + 8 + (i + 1) * (h + 6), 88, h)
@@ -233,8 +261,12 @@ func _arrange() -> void:
 		_put(pages.view, mid.get_center().x - ph / Comic.HIGH / 2, mid.get_center().y - ph / 2, ph / Comic.HIGH, ph)
 		var row := 0.0 if typing or paging else _row_high(tray)
 		_put(_row, r.end.x - tray - 10, r.position.y + 8, tray, row)
-		_put(_tray, r.end.x - tray - 10, r.position.y + 10 + row, tray, r.size.y - row - (20 if typing else 78))
+		_put(_tray, r.end.x - tray - 10, r.position.y + 10 + row, tray, r.size.y - row - (20 if typing else 130 if going and tall else 78))
 		_put(_save, r.end.x - tray - 10, r.end.y - 60, tray, 50)
+		if tall:
+			_put(_out, r.end.x - tray - 10, r.end.y - 112, tray, 46)
+		else:
+			_put(_out, r.position.x + 8, r.position.y + 8, 88, h)
 	_faces()
 	var c := stage.get_rect().get_center()
 	var fresh := stage.hero == null and not _busy and not paging and _known().is_empty()
@@ -276,6 +308,20 @@ func make(what: String) -> void:
 	_arrange()
 	can_undo()
 	show_tab(("Pictures" if Comic.kept_panels() else "Layout") if what == "Page" else "Pose")
+	if what == "Panel" and _aside:
+		_bring_back()
+
+## The panel that was here before a frame's scene came in.
+func _bring_back() -> void:
+	var a := _aside
+	_aside = {}
+	var s: Dictionary = a.state.duplicate(true)
+	s.people = _still_here(s.people)
+	await _wear_state(s)
+	_back.assign(a.back)
+	can_undo()
+	_arrange()
+	show_tab(tab)
 
 func can_undo() -> void:
 	_undo.disabled = (pages.back if making == "Page" else _back).is_empty()
@@ -1090,6 +1136,8 @@ func remember() -> void:
 ## Android closes an app at any moment, and its Back button does too.
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_GO_BACK_REQUEST:  # Android's Back: shuts the question, or else the app
+		if Time.get_ticks_msec() - _went_back < 400 or Engine.get_process_frames() - _back_frame < 4:
+			return  # Godot tells of one press twice, some 10 ms apart (seen on the emulator): the second would shut the app
 		if is_instance_valid(_import):
 			_import.leave()
 		elif is_instance_valid(_clone):
@@ -1097,10 +1145,14 @@ func _notification(what: int) -> void:
 		elif is_instance_valid(_tale):
 			_tale.key_back()
 		elif Time.get_ticks_msec() - _clone_shut < 600:
-			pass  # the same press shut the page Clone already, as a key: Android sends both
+			pass  # the same press shut Clone, the game night or the import already, as a key: Android sends both
+		elif making == "Panel" and _goes_to:
+			leave_frame()
 		else:
 			keep()
 			get_tree().quit()
+		_went_back = Time.get_ticks_msec()
+		_back_frame = Engine.get_process_frames()
 	if what in [NOTIFICATION_APPLICATION_PAUSED, NOTIFICATION_APPLICATION_FOCUS_OUT, NOTIFICATION_WM_CLOSE_REQUEST]:
 		keep()
 
@@ -1110,7 +1162,10 @@ func keep() -> void:
 		return
 	var f := FileAccess.open(KEPT, FileAccess.WRITE)
 	if f:
-		f.store_var(state())
+		var s: Dictionary = _aside.state.duplicate() if _aside else state()
+		if _goes_to and making == "Panel":
+			s.goes_to = _goes_to
+		f.store_var(s)
 
 func _kept() -> Dictionary:
 	var f := FileAccess.open(KEPT, FileAccess.READ)
@@ -1140,6 +1195,8 @@ func _come_back() -> void:
 		await add(_known()[0])
 	else:
 		await _wear_state(s)
+		if s.get("goes_to", {}) and not Comic.read_page(s.goes_to.page).is_empty():
+			_goes_to = s.goes_to  # it was shut in the middle of changing a frame
 	_back.clear()
 	_undo.disabled = true
 	_arrange()
@@ -1269,6 +1326,7 @@ func _begin() -> bool:
 	if _busy or is_instance_valid(_import):
 		return false
 	_import = Import.new(self)
+	_import.tree_exiting.connect(func() -> void: _clone_shut = Time.get_ticks_msec())
 	add_child(_import)
 	return true
 
@@ -1476,37 +1534,89 @@ func save() -> void:
 	var img := await pages.view.picture() if paging else await stage.picture()
 	var id := ""
 	if not paging:
-		var about := stage.for_page()
+		var about := _for_page()
 		about.state = state()
 		id = Comic.keep_panel(await stage.wide_picture(), img, about)
 	_busy = false
 	var file := ("page-%s.png" if paging else "panel-%s.png") % Time.get_datetime_string_from_system().replace(":", "-").replace("T", "-")
-	last_saved = _to_gallery(img, file) if OS.has_feature("android") else _to_pictures(img, file)
-	if last_saved == "" or (id == "" and not paging):
+	var going := not paging and not _goes_to.is_empty()  # into its frame, not among the phone's pictures as well
+	last_saved = "" if going else _to_gallery(img, file) if OS.has_feature("android") else _to_pictures(img, file)
+	if (last_saved == "" and not going) or (id == "" and not paging):
 		tell("The picture couldn't be saved. Is there room left?", 5)
-	elif not paging and _goes_to:
-		tell("Saved, and put on its page.", 5)
-		_to_its_page(id)
+	elif going:
+		tell("It's on the page." if _to_its_page(id) else "Its page isn't here any more. The picture waits under Page, Pictures.", 4)
 	else:
 		tell("Saved in Pictures, folder Panel Maker." + ("" if paging else " It's ready for a page too."), 5)
 
 ## A panel opened from a page goes back into its frame, as a new one: the old one stays among the pictures.
-func _to_its_page(id: String) -> void:
+func _to_its_page(id: String) -> bool:
+	var to := _goes_to
+	if not _back_to_page():
+		return false
+	var i := mini(to.frame, pages.view.count() - 1)
+	var f := Comic.frame(pages.view.page, i)
+	var talk := func(p: String) -> Array: return Comic.about(p).get("words", []).map(func(w: Dictionary) -> String: return w.text)
+	pages.put(id, i, {move = f.move, zoom = f.zoom, words = f.words if talk.call(f.pic) == talk.call(id) else {}})  # it lies as it lay
+	return true
+
+## From a frame's scene to its page, on the tab it was on. The panel that was here before waits for Panel.
+func _back_to_page() -> bool:
 	var to := _goes_to
 	_goes_to = {}
+	_asked = {}
+	_aside = to.mine
 	pages.keep()
 	var p := Comic.read_page(to.page)
-	if p.is_empty():
-		return
-	if pages.view.page.id != p.id:
+	if not p.is_empty() and pages.view.page.get("id", "") != p.id:
 		pages.back.clear()
 		pages.view.page = p
 	make("Page")
+	if p.is_empty():
+		return false
 	pages.view.chosen = mini(to.frame, pages.view.count() - 1)
-	pages.put(id, pages.view.chosen)
+	show_tab(to.tab)
+	return true
 
-## Opens a kept panel again, from the page it is on.
-func change_panel(s: Dictionary, page: String, frame: int) -> void:
+## Back, change nothing. With something changed it takes a second tap.
+func leave_frame() -> void:
+	if _busy or _goes_to.is_empty():
+		return
+	var s := state()
+	if s != _goes_to.first and s != _asked:
+		_asked = s
+		tell("This isn't on the page yet. Tap Back again to leave it out.", 5)
+		return
+	tell("")
+	_back_to_page()
+
+## For its page the scene keeps the width it was made with (a phone's is square, a tablet's isn't): else it comes back smaller or larger. Wider only when somebody walked out of that.
+func _for_page() -> Dictionary:
+	var a := stage.for_page()
+	if _goes_to:
+		a.shape = maxf(_goes_to.was, minf(a.shape, 2 * maxf(absf(a.people.position.x), absf(a.people.end.x))))
+	return a
+
+## The frame's shape over its scene: the rest of it won't be seen on the page.
+func _draw_shape() -> void:
+	if _goes_to.is_empty() or making == "Page" or stage.people.is_empty():
+		return
+	var f := Comic.frame(pages.view.page, _goes_to.frame) if pages.view.page.get("id", "") == _goes_to.page else {move = Vector2.ZERO, zoom = 1.0}
+	var see := Comic.fit(_for_page(), _goes_to.wide, f)
+	var all := Vector2(stage.vp.size)
+	var line := PackedVector2Array()
+	for p: Vector2 in _goes_to.shape:
+		line.append(all / 2 + (see.position + p * see.size) * all.y)
+	var mid := clampf(Comic.box(line).get_center().x, 1, all.x - 1)
+	for half: Array in [[-2.0, mid], [mid, all.x + 2]]:  # in two halves, so that no piece has a hole
+		var r := PackedVector2Array([Vector2(half[0], -2), Vector2(half[1], -2), Vector2(half[1], all.y + 2), Vector2(half[0], all.y + 2)])
+		for piece in Geometry2D.clip_polygons(r, line):
+			if piece.size() > 2:
+				stage.over.draw_colored_polygon(piece, Color(BACK, 0.5))
+	line.append(line[0])
+	stage.over.draw_polyline(line, INK, 3.0 * all.y / stage.size.y, true)
+
+## A kept panel as a scene again. With a page: how its frame looks (Pages.change), and the tab to open.
+func change_panel(s: Dictionary, page: String, frame: int, how := {}, to := "Pose") -> void:
 	if _busy:
 		return
 	s = s.duplicate(true)
@@ -1515,13 +1625,27 @@ func change_panel(s: Dictionary, page: String, frame: int) -> void:
 	if s.people.is_empty() and not empty:
 		tell("Its characters aren't in the app any more. Open their files again.", 6)
 		return
+	var mine := _aside if _aside else {state = state(), back = _back.duplicate()}
+	var from := tab
+	_aside = {}
+	tell("")
 	make("Panel")
-	remember()
+	if page == "":
+		remember()
+	else:
+		_back.clear()  # Undo stays with this scene
 	await _wear_state(s)
-	_goes_to = {page = page, frame = frame}
+	if page != "":
+		_goes_to = {page = page, frame = frame, tab = from, first = state(), mine = mine}
+		_goes_to.merge(how)
+	if to == "Words":  # about who speaks, else who is chosen
+		for i in stage.people.size():
+			if stage.people[i].balloon.text != "":
+				choose(i)
+				break
+	can_undo()
 	_arrange()
-	show_tab("Pose")
-	tell("Save puts it back on the page.", 5)
+	show_tab(to)
 
 func _to_pictures(img: Image, file: String) -> String:
 	var dir := OS.get_system_dir(OS.SYSTEM_DIR_PICTURES).path_join("Panel Maker")

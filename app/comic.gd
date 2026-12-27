@@ -376,12 +376,13 @@ static func keep_page(p: Dictionary) -> bool:
 
 ## The part of the panel a frame shows: everyone in it, no more than needed, then moved and zoomed as the user likes.
 func part(i: int) -> Rect2:
-	var f := frame(page, i)
-	var a := about(f.pic)
+	var b := box(outline(i)).size
+	return fit(about(frame(page, i).pic), b.x / b.y, frame(page, i))
+
+## The same for a panel that isn't kept yet (a = Stage.for_page()), in a frame of that shape, slid and zoomed as f says.
+static func fit(a: Dictionary, wide: float, f: Dictionary) -> Rect2:
 	if a.is_empty():
 		return Rect2(-0.5, -0.5, 1, 1)
-	var b := box(outline(i)).size
-	var wide := b.x / b.y
 	var whole := Rect2(-a.shape / 2, -0.5, a.shape, 1)
 	var people: Rect2 = a.people.intersection(whole)
 	if people.size.x <= 0.01 or people.size.y <= 0.01:

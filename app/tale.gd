@@ -1004,8 +1004,8 @@ func save() -> void:
 	if sheets.all(func(s: Dictionary) -> bool: return s.picks.all(func(p: int) -> bool: return p < 0)):
 		tell("There is no picture on the page yet.")
 	elif await _keep():
-		desk.show_tab("Pictures")
-		desk.tell("Your comic %s here. Tap a frame, then Change it, to add words." % ("page is" if sheets.size() < 2 else "pages are all"), 6)
+		desk.show_tab("Pages")
+		desk.tell("Your comic %s here. Tap a frame to change its scene or its words." % ("page is" if sheets.size() < 2 else "pages are all"), 6)
 
 ## The pictures large, among the kept panels, and the pages among the pages. Then this one shuts, with the page that was in sight open.
 func _keep() -> bool:
