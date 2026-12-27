@@ -33,7 +33,7 @@ var everything := false  ## the list shows every moment, not only the best
 var at := 0  ## Slide: the moment under the knob
 var plays := {}  ## a name in the night -> who plays them: a hero's file name, "" for nobody
 var wants := {}  ## who has no model of their own here -> the character that fits, also when it isn't here yet: by name, else a hero's class or the kind of monster
-var places := {}  ## a map's number -> {place, light}
+var places := {}  ## a map's number -> {place, light}: ask _place_of()
 var _rooms := {}  ## a moment's number -> the room it happened in (room.gd), {} when the night doesn't tell
 var working := false
 var view := Comic.new()
@@ -339,9 +339,6 @@ func open(n: Dictionary) -> void:
 	for i: int in Nights.best(all, 5):
 		ticked[i] = true
 	_find_players()
-	for m: Dictionary in all:
-		if not places.has(m.map.n):
-			places[m.map.n] = _first_place(m)
 	show_step("list")
 
 # ---- who plays whom, and where
@@ -510,11 +507,18 @@ func _face(k: String) -> Texture2D:
 	var t: Texture2D = desk._face_of(_key_of(k))
 	return t if t else desk._face_of(_key_of(desk._body(k)))
 
-## The map itself when the night has its walls; the player can take one of the app's places instead.
+## Where the moments of this one's map happen. Worked out when first asked for: a big map's picture takes a moment to read.
+func _place_of(m: Dictionary) -> Dictionary:
+	if not places.has(m.map.n):
+		places[m.map.n] = _first_place(m)
+	return places[m.map.n]
+
+## The map itself when the night has its walls or its picture shows the open country; the player can take one of the app's places instead.
 func _first_place(m: Dictionary) -> Dictionary:
-	if all.any(func(o: Dictionary) -> bool: return o.map.n == m.map.n and o.walls >= 0):
+	var made := _ready_made(m)
+	if all.any(func(o: Dictionary) -> bool: return o.map.n == m.map.n and o.walls >= 0) or (not made.place in ["Tavern", "Dungeon", "Cave"] and _room(all.find(m)).has("wild")):
 		return {place = Stage.ROOM, light = Stage.AS_MADE}
-	return _ready_made(m)
+	return made
 
 ## One of the app's places, by the map's name.
 static func _ready_made(m: Dictionary) -> Dictionary:
@@ -536,6 +540,7 @@ func _room(i: int) -> Dictionary:
 	return _rooms[i]
 
 func _cast_page() -> void:
+	all.map(_place_of)
 	_title.text = "Who and where"
 	_line("Who plays whom? Tap one to change it")
 	var g := GridContainer.new()
@@ -1046,7 +1051,7 @@ func panel_of(i: int) -> Dictionary:
 	var n := cast.size()
 	var spots: Array = {0: [], 1: [Vector2(0, 0)], 2: [Vector2(-0.48, 0), Vector2(0.48, 0)], 3: [Vector2(-0.62, 0), Vector2(0.62, 0), Vector2(0, -0.35)],
 		4: [Vector2(-0.35, 0.15), Vector2(0.4, 0.15), Vector2(-0.95, -0.4), Vector2(0.95, -0.4)]}[n]
-	var w: Dictionary = places[m.map.n].duplicate()
+	var w: Dictionary = _place_of(m).duplicate()
 	var room := _room(i) if w.place == Stage.ROOM else {}
 	if w.place == Stage.ROOM and room.is_empty():  # nothing is known of this one
 		w.place = _ready_made(m).place

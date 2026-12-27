@@ -21,6 +21,8 @@ const FIRES := {torch = ["ff9a48", 1.7, 3.0], lantern = ["ffb060", 1.6, 3.2], ca
 const OTHERS := {spell = ["bcd0ff", 1.4, 3.0], daylight = ["fff4dc", 2.0, 4.5], invocation = ["b48aff", 1.1, 2.6], "flame tongue" = ["ff8a38", 1.8, 3.4], "sun blade" = ["fff0c0", 1.7, 3.0], hood = ["ffb060", 0.3, 1.0]}
 const DAY := {day = true, sky = "a9d2ee", soft = ["e8f1ff", 0.42], sun = [-48, 30, "fff6e4", 0.74], back = [165, "ffffff", 0.18], lamps = []}
 const DIM := {sky = "241f33", soft = ["b8bce8", 0.36], sun = [-44, 28, "ece4ff", 0.42], back = [160, "ffc090", 0.24], lamps = []}
+const DUSK := {sky = "56628f", soft = ["b8c0ec", 0.40], sun = [-30, 40, "ffd9b0", 0.46], back = [160, "8ea4ff", 0.24], lamps = []}  # dim and dark outdoors (wild.gd)
+const NIGHT := {sky = "1c2a55", soft = ["7f90d4", 0.36], sun = [-46, -36, "cfe0ff", 0.46], back = [155, "8ea4ff", 0.34], lamps = []}
 const DARK := {sky = "15121f", soft = ["b4b8ea", 0.30], sun = [-44, 28, "e6dcff", 0.38], back = [160, "ffb070", 0.28], lamps = []}
 
 # ---- what the night tells
@@ -236,7 +238,20 @@ static func of(line: Dictionary, map: Image, light: String, people: Array) -> Di
 				lamps.append([p, str(l.get("k", "torch"))])
 	lamps.sort_custom(func(a: Array, b: Array) -> bool: return a[0].length() < b[0].length())
 	out.lamps = lamps.slice(0, 4)
+	if map:
+		var floor_ := Image.new()
+		floor_.load_png_from_buffer(out.map)
+		var wild := Wild.of(map, mid, q, walls, floor_)
+		if wild:
+			out.wild = wild
+			out.map = floor_.save_png_to_buffer()
+			if own == "":
+				out.floor = "ground"
 	return out
+
+## Under the open sky: by day, or where the land goes on.
+static func _open(room: Dictionary) -> bool:
+	return room.light == "day" or room.has("wild")
 
 ## The piece of the map that comes along, turned like the room, bright enough to be a floor. It is kept as a small file.
 static func _colours(out: Dictionary, map: Image, mid: Vector2, q: int) -> void:
@@ -334,6 +349,14 @@ static func picture(room: Dictionary, wide := 256) -> Image:
 				c = Color("a8683a")
 			for i in ceili(w[0].distance_to(w[1]) * 8.0) + 1:
 				dab.call(w[0].move_toward(w[1], i / 8.0), round_[0], c)
+	var wild: Dictionary = room.get("wild", {})
+	for kind: String in ["rock", "bush", "cactus", "tree", "fir"]:
+		for t: Vector3 in wild.get(kind, PackedVector3Array()):
+			var col: Color = {rock = Color("9a8772"), cactus = Color("6b8f4c"), fir = Color("d6deea") if wild.get("land") == "snow" else Color("437353")}.get(kind, Color("55803f"))
+			for a: Array in [[0.0, 0.0, 1.0, 0.75], [-0.1, -0.12, 0.8, 1.0], [-0.18, -0.2, 0.4, 1.16]]:  # its shadow, itself, the light on it
+				for q: Vector2 in [Vector2(1, 0.62), Vector2(0.62, 1), Vector2(0.86, 0.86)]:
+					var big: Vector2 = q * (1.7 * t.z * a[2])
+					im.fill_rect(Rect2i(Vector2i(((Vector2(t.x + a[0], t.y + a[1]) - big * 0.5 - see.position) * one).round()), Vector2i((big * one).round())), Color(col.r * a[3], col.g * a[3], col.b * a[3]))
 	for l: Array in room.lamps:
 		dab.call(l[0], 0.5, Color("ffb648"))
 	return im
@@ -344,7 +367,7 @@ static var _made := {}  ## the last few, ready: moments of one fight share their
 
 ## The light that belongs to it, in the words of Stage.PLACES.
 static func light_of(room: Dictionary) -> Dictionary:
-	var p: Dictionary = {day = DAY, dim = DIM, dark = DARK}[room.get("light", "day")].duplicate()
+	var p: Dictionary = {day = DAY, dim = DUSK if room.has("wild") else DIM, dark = NIGHT if room.has("wild") else DARK}[room.get("light", "day")].duplicate()
 	p.lamps = []
 	for l: Array in room.lamps:
 		var f: Array = FIRES.get(l[1], OTHERS.get(l[1], FIRES.torch))
@@ -376,14 +399,19 @@ static func build(room: Dictionary) -> Node3D:
 		_made[key] = meshes(room)
 	var top := Node3D.new()
 	for m: Array in _made[key]:
-		var i := MeshInstance3D.new()
+		var i: GeometryInstance3D
+		if m[1] is MultiMesh:
+			i = MultiMeshInstance3D.new()
+			i.multimesh = m[1]
+		else:
+			i = MeshInstance3D.new()
+			i.mesh = m[1]
 		i.name = m[0]
-		i.mesh = m[1]
 		i.position = m[2]
 		top.add_child(i)
 	return top
 
-## [name, mesh, where]: Street (what stands), Floor (with the map on it), Glow (flames, windows), Far (the land beyond, by day).
+## [name, mesh, where]: Street (what stands), Floor (with the map on it), Glow (flames, windows), Far (the land beyond, outdoors), and what grows there.
 static func meshes(room: Dictionary) -> Array:
 	var k := Clay.new(7)
 	k.fire = Clay.new(8)
@@ -408,7 +436,7 @@ static func meshes(room: Dictionary) -> Array:
 	if not k.fire.ix.is_empty():
 		out.append(["Glow", k.fire.mesh(Clay.SQUARE), Vector3.ZERO])
 		out.back()[1].surface_set_material(0, _plain())
-	var day: bool = room.light == "day"
+	var day := _open(room)
 	var pic: Image = null
 	if room.has("map"):
 		pic = Image.new()
@@ -429,7 +457,13 @@ static func meshes(room: Dictionary) -> Array:
 				var c := pic.get_pixel(int((x + 0.5) * FINE), int((z + 0.5) * FINE))
 				if c.s > 0.18 and c.h > 0.17 and c.h < 0.48:
 					kind = "ground"
+			if pic and room.has("wild"):
+				kind = "water" if _wet(pic, x, z) else kind
+				f.bank = [Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN].any(func(d: Vector2i) -> bool: return _wet(pic, x + d.x, z + d.y))
 			f.floor_(kind, x, z, white)
+	if pic and room.has("wild"):  # under it all, else there is a black gap where grass and water don't meet
+		var low := edge.intersection(SEEN) if not day else SEEN
+		f.box(Vector3(low.get_center().x - SEEN.position.x, -0.16, low.get_center().y - SEEN.position.y), Vector3(low.size.x, 0.2, low.size.y), 0.0, Color(0.85, 0.85, 0.85), Vector3.ZERO, 0.0, Basis.IDENTITY, 1.0, 9.0, 8)
 	f.over = SEEN.size
 	var t := _plain()
 	if pic:
@@ -445,17 +479,47 @@ static func meshes(room: Dictionary) -> Array:
 			var one := pic.get_region(Rect2i(0, 0, pic.get_width(), FINE * 2))  # what lies furthest away
 			one.resize(1, 1, Image.INTERPOLATE_LANCZOS)
 			c = one.get_pixel(0, 0)
+		c = Color(room.wild.ground) if room.has("wild") and room.wild.has("ground") else c
 		far.box(Vector3(0, -0.40, -14), Vector3(90, 0.5, 60), 0.0, c.darkened(0.08), Vector3.ZERO, 0.0, Basis.IDENTITY, 1.0, 99.0, 8)
+		var hill := Color.from_hsv(0.25, 0.42, 0.56)
+		if room.has("wild"):
+			hill = {sand = Color("c79f68"), snow = Color("c3cede")}.get(room.wild.get("land"), hill)
+			if pic:
+				_goes_on(far, pic, c.darkened(0.08))
 		for h: Array in [[-17, -34, 12, 0.30], [4, -42, 17, 0.24], [21, -32, 10, 0.34]]:  # soft hills behind it all
 			far.turned(Vector3(h[0], -0.6, h[1]), [Vector2(h[2], 0), Vector2(h[2] * 0.93, h[2] * h[3] * 0.38), Vector2(h[2] * 0.71, h[2] * h[3] * 0.71), Vector2(h[2] * 0.38, h[2] * h[3] * 0.93), Vector2(0.001, h[2] * h[3])],
-				Color.from_hsv(0.25, 0.42, 0.56).lerp(Color(DAY.sky), 0.02 + h[3] * 0.3), Basis.IDENTITY, 0.0, 24)
+				hill.lerp(Color(DAY.sky), 0.02 + h[3] * 0.3), Basis.IDENTITY, 0.0, 24)
 		out.append(["Far", far.mesh(Clay.SQUARE), Vector3.ZERO])
 		out.back()[1].surface_set_material(0, _plain())
+	if room.has("wild") and pic:
+		out.append_array(Wild.meshes(room, pic, solid))
 	return out
+
+## Whether a square of the floor is water: wherever you look, at its sides and in its middle.
+static func _wet(pic: Image, x: int, z: int) -> bool:
+	return Rect2i(Vector2i.ZERO, Vector2i(SEEN.size)).has_point(Vector2i(x, z)) and [Vector2(0.2, 0.5), Vector2(0.5, 0.5), Vector2(0.8, 0.5), Vector2(0.5, 0.2), Vector2(0.5, 0.8)].all(
+		func(p: Vector2) -> bool: return Wild.is_water(pic.get_pixel(int((x + p.x) * FINE), int((z + p.y) * FINE))))
+
+## Behind the map's edge its last colours go on and fade: a road doesn't just stop.
+static func _goes_on(far: Clay, pic: Image, to: Color) -> void:
+	var row := pic.get_region(Rect2i(0, 0, pic.get_width(), FINE))
+	row.resize(int(SEEN.size.x) * 2, 1, Image.INTERPOLATE_LANCZOS)
+	var n := row.get_width()
+	var first := far.v.size()
+	for j in 9:
+		for i in n + 1:
+			var c := row.get_pixel(mini(i, n - 1), 0).lerp(row.get_pixel(maxi(i - 1, 0), 0), 0.5)
+			var side := smoothstep(0.0, 3.0, float(mini(i, n - i)))  # soft at its sides
+			far._put(Vector3(SEEN.position.x + i * 0.5, lerpf(-0.01, -0.14, j / 8.0), SEEN.position.y + 0.05 - j * 1.3), Vector3.UP, to.lerp(c, side * (1.0 - j / 8.0) if j else 1.0), 0.0, 1.0)
+	for j in 8:
+		for i in n:
+			var q := first + j * (n + 1) + i
+			for e: int in [q, q + n + 1, q + 1, q + 1, q + n + 1, q + n + 2]:
+				far.ix.append(e)
 
 ## A post where two walls meet, and where a side wall is cut off.
 static func _corners(k: Clay, room: Dictionary, solid: Array) -> void:
-	var high: float = 2.4 if room.light == "day" else HIGH
+	var high: float = 2.4 if _open(room) else HIGH
 	var ends := []  # [place, the ways its walls run, one of them]
 	for w: Array in room.walls:
 		if w[2] == "door":
@@ -509,7 +573,7 @@ static func _wall(k: Clay, w: Array, room: Dictionary) -> void:
 	var side := (b - a).orthogonal()
 	k.both = [EYES.position, EYES.end, Vector2(EYES.position.x, EYES.end.y), Vector2(EYES.end.x, EYES.position.y)].any(func(e: Vector2) -> bool: return side.dot(e - a) > 0)
 	var long := a.distance_to(b)
-	var high: float = 2.4 if room.light == "day" else HIGH
+	var high: float = 2.4 if _open(room) else HIGH
 	var turn := Basis(Vector3.UP, -(b - a).angle())
 	var tint := Color(w[5]) if w[5] != "" else Color.TRANSPARENT
 	k.at = Transform3D(turn, Vector3(a.x, 0, a.y))

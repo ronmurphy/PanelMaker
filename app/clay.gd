@@ -18,6 +18,7 @@ var at := Transform3D.IDENTITY  ## where the next pieces go
 var rng := RandomNumberGenerator.new()
 var _no := FastNoiseLite.new()
 var over := Vector2.ZERO  ## the map's size in squares
+var bank := false  ## a floor of ground gets sides: there is water next to it
 var foot := 0.0  ## up to here it gets darker towards the floor
 
 const IRON := Color("565b6b")
@@ -301,7 +302,7 @@ func door(kind: String, open := 0.0, beside := "stone", posts := 3) -> void:
 
 ## A floor of one square, its corner at x, z. paint: a place on the floor (Vector2) -> its colour, from the map or our own; each piece asks for its own.
 func floor_(kind: String, x: int, z: int, paint: Callable) -> void:
-	if kind != "ground":
+	if not kind in ["ground", "water"]:
 		box(Vector3(x + 0.5, -0.06, z + 0.5), Vector3(1, 0.06, 1), 0.001, Color("241f2a"), Vector3.ZERO, 0.0, Basis.IDENTITY, 1.0, 9.0, 8)
 	match kind:
 		"planks":
@@ -317,11 +318,15 @@ func floor_(kind: String, x: int, z: int, paint: Callable) -> void:
 		"ground":
 			var col: Color = paint.call(Vector2(x + 0.5, z + 0.5))
 			var first := v.size()
-			box(Vector3(x + 0.5, -0.10, z + 0.5), Vector3(1.06, 0.2, 1.06), 0.01, col, Vector3.ZERO, 0.09, Basis.IDENTITY, 0.9, 0.24, 8)
+			box(Vector3(x + 0.5, -0.10, z + 0.5), Vector3(1.06, 0.2, 1.06), 0.01, col, Vector3.ZERO, 0.09, Basis.IDENTITY, 0.9, 0.24, 59 if bank else 8)
 			for i in range(first, v.size()): c[i] = paint.call(Vector2(v[i].x, v[i].z))
 			for i in rng.randi() % 3:
 				var w := rng.randf_range(0.06, 0.16)
 				box(Vector3(x + rng.randf(), 0.0, z + rng.randf()), Vector3(w, w * 0.6, w * 0.8), w * 0.25, _some(col, 0.2), Vector3.ZERO, 0.02, Basis(Vector3.UP, rng.randf() * 3), 2.2, 9.0, 59)
+		"water":
+			var first := v.size()
+			box(Vector3(x + 0.5, -0.115, z + 0.5), Vector3(1.06, 0.2, 1.06), 0.0, Color.WHITE, Vector3.ZERO, 0.03, Basis.IDENTITY, 1.6, 0.24, 8)
+			for i in range(first, v.size()): c[i] = paint.call(Vector2(v[i].x, v[i].z))
 		_:  # flags
 			var cuts := [[Rect2(0, 0, 0.5, 0.5), Rect2(0.5, 0, 0.5, 0.5), Rect2(0, 0.5, 1, 0.5)], [Rect2(0, 0, 0.55, 0.6), Rect2(0, 0.6, 0.55, 0.4), Rect2(0.55, 0, 0.45, 1)], [Rect2(0, 0, 1, 0.5), Rect2(0, 0.5, 0.45, 0.5), Rect2(0.45, 0.5, 0.55, 0.5)], [Rect2(0, 0, 0.42, 1), Rect2(0.42, 0, 0.58, 0.45), Rect2(0.42, 0.45, 0.58, 0.55)]]
 			for p: Rect2 in cuts[rng.randi() % 4]:
