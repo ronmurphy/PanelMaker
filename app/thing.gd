@@ -7,6 +7,13 @@ const KINDS := ["campfire", "chest", "table", "chair", "barrel", "crate", "bed",
 const BIG := ["bookshelf", "altar", "tent", "cart", "tree", "bed", "log"]  ## come in behind the people
 const LOW := ["campfire", "bedroll"]  ## nobody is hidden by them
 const ROUND := ["campfire", "barrel", "tree"]
+const SMALL := ["chest", "barrel", "crate"]  ## may stand on a TOP
+const TOPS := {table = 0.4463, crate = 0.42}  ## how high what stands on them is
+const SEATS := {chair = 0.303}  ## where one sits in the pose Chair, made for exactly this height (workshop/src/poses.py)
+const BEDS := {bed = 0.232, bedroll = 0.072}  ## where one lies in the pose Sleep: a little sunk in
+const OPEN := ["bedroll", "tent"]  ## people may stand on or in them
+const TRUNK := 0.16  ## of a tree only the trunk is in the way
+const SIZES := [0.5, 0.65, 0.8, 1.0, 1.25, 1.5]
 const MAP_ONLY := 8  ## the layer only the map from above sees
 const TALL := 1.0  ## what is higher would reach into the map's camera
 
@@ -15,7 +22,11 @@ var spot := Vector2.ZERO  ## the middle: across, and towards the camera
 var turn := 0.0  ## degrees; 0 has its front to the reader
 var node := Node3D.new()
 var box := AABB()  ## what it fills, before it is turned
+var size := 1.0  ## one of SIZES
+var under: Thing  ## what it stands on, null for the floor (Stage.settle)
+var up := 0.0  ## how high that is
 var lamp: OmniLight3D  ## a campfire's
+var _flat := []  ## [a mesh, the one the map sees instead when it is too high]
 static var _made := {}  ## kind -> [its mesh, what shines or null]
 
 static func title(k: String) -> String:
@@ -42,14 +53,13 @@ func _init(k: String) -> void:
 			else:
 				box = m.mesh.get_aabb()
 			node.add_child(m)
-	if box.end.y > TALL:  # the map looks at a flat one
-		for m: MeshInstance3D in node.get_children():
-			var low := m.duplicate() as MeshInstance3D
-			m.layers = 4
-			low.layers = MAP_ONLY
-			low.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			low.scale.y = 0.9 * TALL / box.end.y
-			node.add_child(low)
+	for m: MeshInstance3D in node.get_children():  # for the map, when this one is too high for it
+		var low := m.duplicate() as MeshInstance3D
+		low.layers = MAP_ONLY
+		low.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		low.visible = false
+		_flat.append([m, low])
+		node.add_child(low)
 	if k == "campfire":
 		lamp = OmniLight3D.new()
 		lamp.position.y = 0.34
@@ -60,15 +70,29 @@ func _init(k: String) -> void:
 func stand(at: Vector2, turned: float) -> void:
 	spot = at
 	turn = wrapf(turned, -180, 180)
-	node.position = Vector3(spot.x, 0, spot.y)
+	node.position = Vector3(spot.x, up, spot.y)
 	node.rotation_degrees.y = turn
+	node.scale = Vector3.ONE * size
+	var high := up + box.end.y * size
+	for f: Array in _flat:  # the map looks at a flat one
+		f[1].visible = high > TALL
+		f[0].layers = 4 if high > TALL else 1
+		f[1].scale.y = maxf(0.05, (0.9 * TALL - up) / size / box.end.y)
 
 func state() -> Dictionary:
-	return {kind = kind, spot = spot, turn = turn}
+	var s := {kind = kind, spot = spot, turn = turn}
+	if size != 1.0:
+		s.size = size
+	return s
+
+## A size there is, whatever a file says.
+static func sound(s: Variant) -> float:
+	var f := float(s) if s is float or s is int else 1.0
+	return SIZES.reduce(func(a: float, b: float) -> float: return b if absf(b - f) < absf(a - f) else a)
 
 ## Its square on the floor, before it is turned.
 func ground() -> Rect2:
-	return Rect2(box.position.x, box.position.z, box.size.x, box.size.z)
+	return Rect2(box.position.x * size, box.position.z * size, box.size.x * size, box.size.z * size)
 
 ## The line around it on the floor, for the ring.
 func rim(more := 0.05) -> PackedVector2Array:
@@ -91,4 +115,42 @@ func away(p: Vector2) -> float:
 func hit(from: Vector3, way: Vector3) -> float:
 	var t := node.transform.affine_inverse()
 	var p: Variant = box.intersects_ray(t * from, t.basis * way)
-	return INF if p == null else (p as Vector3).distance_to(t * from)
+	return INF if p == null else (node.transform * (p as Vector3)).distance_to(from)
+
+## Its corners on the floor when it stands at `at`: what is in the way of others.
+func corners(at := spot) -> PackedVector2Array:
+	var pts := PackedVector2Array()
+	if kind in ROUND:
+		var r := TRUNK * size if kind == "tree" else ground().size.x * 0.48
+		for i in 12:
+			pts.append(at + Vector2.from_angle(TAU * i / 12.0) * r)
+		return pts
+	var g := ground()
+	for c in [g.position, Vector2(g.end.x, g.position.y), g.end, Vector2(g.position.x, g.end.y)]:
+		pts.append(at + (c as Vector2).rotated(-deg_to_rad(turn)))
+	return pts
+
+## The shortest way for `a` out of `b`, both without dents; nothing when they don't touch.
+static func out_of(a: PackedVector2Array, b: PackedVector2Array) -> Vector2:
+	var best := INF
+	var way := Vector2.ZERO
+	for pts: PackedVector2Array in [a, b]:
+		for i in pts.size():
+			var n := (pts[(i + 1) % pts.size()] - pts[i]).orthogonal().normalized()
+			var la := INF
+			var ha := -INF
+			var lb := INF
+			var hb := -INF
+			for p in a:
+				la = minf(la, p.dot(n))
+				ha = maxf(ha, p.dot(n))
+			for p in b:
+				lb = minf(lb, p.dot(n))
+				hb = maxf(hb, p.dot(n))
+			if ha <= lb or hb <= la:
+				return Vector2.ZERO
+			for step: float in [hb - la, lb - ha]:  # to the one side, to the other
+				if absf(step) < best:
+					best = absf(step)
+					way = n * step
+	return way

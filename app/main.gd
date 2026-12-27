@@ -418,11 +418,18 @@ func show_tab(t: String) -> void:
 			_list.add_child(_map)
 			var g := GridContainer.new()
 			g.name = "Grid"
-			for b: Button in [_button("Turn left", turn.bind(-30.0)), _button("Turn right", turn.bind(30.0)), _button("Take out", _out_with_it)]:
+			var sizes := [_button("Smaller", resize.bind(-1)), _button("Bigger", resize.bind(1))]
+			for b: Button in [_button("Turn left", turn.bind(-30.0)), _button("Turn right", turn.bind(30.0)), _button("Take out", _out_with_it)] + sizes:
 				b.size_flags_horizontal = SIZE_EXPAND_FILL
 				b.clip_text = true
 				g.add_child(b)
 			_list.add_child(g)
+			var fit := func() -> void:  # only an object has sizes
+				for i in 2:
+					sizes[i].visible = stage.held >= 0
+					sizes[i].disabled = stage.held >= 0 and _other_size([-1, 1][i]) == stage.things[stage.held].size
+			_map.changed.connect(fit)
+			fit.call()
 			_note("From above. Drag a face%s to move it, or its arrow to turn it. The light part is what the camera sees." % (" or an object" if stage.things else ""))
 		"Pose":
 			_styles()
@@ -536,7 +543,7 @@ func add_thing(kind: String) -> void:
 		return
 	remember()
 	var spot := stage.room_for(kind)
-	stage.put(stage.things.map(func(t: Thing) -> Dictionary: return t.state()) + [{kind = kind, spot = spot, turn = -spot.x * 24}])
+	stage.put(stage.things.map(func(t: Thing) -> Dictionary: return t.state()) + [{kind = kind, spot = spot, turn = -spot.x * 24 if not kind in Thing.BEDS else 65.0 if spot.x <= 0 else -65.0}])  # a bed is seen from the side
 	stage.held = stage.things.size() - 1
 	stage.show_thing(stage.things[-1])
 	_arrange()
@@ -562,6 +569,10 @@ func take_thing(i := stage.held) -> void:
 		return
 	remember()
 	var gone := _thing_names()[i]
+	for p in stage.people:
+		if p.on == stage.things[i] and p.pose == "Chair":  # down onto the ground
+			p.pose = "Sit" if "Sit" in p.hero.poses() else p.hero.poses()[0]
+			wear(p.hero, p.pose, p.mood)
 	var left := stage.things.map(func(t: Thing) -> Dictionary: return t.state())
 	left.remove_at(i)
 	stage.held = -1
@@ -1163,10 +1174,28 @@ func turn(by: float) -> void:
 	remember()
 	if stage.held >= 0:
 		var t := stage.things[stage.held]
-		stage.stand_thing(t, t.spot, t.turn + by)
+		stage.push(t, t.spot, t.turn + by)
+	elif _who().on:
+		stage.walk(_who(), _who().spot, _who().turn + by)
 	else:
 		stage.stand(_who(), _who().spot, _who().turn + by)
 	_map.again()
+
+## The next size of the object in hand; its own when there is none. A chair stays big enough to sit on.
+func _other_size(by: int) -> float:
+	var t := stage.things[stage.held]
+	var all: Array = Thing.SIZES.filter(func(s: float) -> bool: return s >= 0.8 or not t.kind in Thing.SEATS)
+	return all[clampi(all.find(t.size) + by, 0, all.size() - 1)]
+
+func resize(by: int) -> void:
+	if stage.held < 0:
+		return
+	remember()
+	var t := stage.things[stage.held]
+	t.size = _other_size(by)
+	stage.push(t, t.spot, t.turn)
+	_map.again()
+	_map.changed.emit()
 
 func take_out(i := stage.chosen) -> void:
 	if i >= stage.people.size() or _busy:
@@ -1371,10 +1400,22 @@ func set_light(l: String) -> void:
 	show_tab.call_deferred(tab)
 
 func set_pose(p: String) -> void:
+	var all := Rect2(Vector2.ZERO, stage.size)
+	var fitted := stage.hero != null and all.encloses(stage.hero_rect())
+	var many := stage.things.size()
 	remember()
-	pose = p
+	if stage.hero:
+		if not stage.take_pose(_who(), p):
+			tell("There's no room for a chair: %d objects are here already. Take one out first." % many, 5)
+			return
 	mood = ""  # a pose brings its own face
 	_dress()
+	if (fitted or p == "Sleep") and not all.encloses(stage.hero_rect()):
+		stage.everyone()  # somebody who lies down needs more room
+		stage.slide_to(stage.chosen)
+	if stage.things.size() > many:
+		_arrange()
+		tell("A chair came along. On Move it goes where %s goes." % stage.hero.hero_name)
 	show_tab.call_deferred(tab)
 
 func set_face(f: String) -> void:
@@ -1601,10 +1642,16 @@ func _small_pictures(h: Hero, key: String, only_face := false) -> void:
 	OS.low_processor_usage_mode = false  # else no frame is drawn while nothing on the page changes, and the wait never ends
 	var mine := {}
 	var k := h.height / 1.08  # the first hero's height, which these pictures were framed for
+	var chair := Thing.new("chair")
+	v.add_child(chair.node)
 	for p in PackedStringArray() if only_face else h.poses():
 		wear(h, p, "")
+		chair.node.visible = p == "Chair"
 		c.look_at_from_position(Vector3(0.95, 0.85, 2.9) * k, Vector3(0, 0.62, 0) * k)
+		if p == "Sleep":  # from the side, a little from above
+			c.look_at_from_position(Vector3(2.4, 1.5, 1.3) * k, Vector3(0, 0.13, 0))
 		mine["pose:" + p] = await _shot(v)
+	chair.node.visible = false
 	for f: String in ["Calm"] if only_face else _moods(h).keys():
 		wear(h, h.poses()[0], f)
 		c.look_at_from_position(Vector3(0.2, 0.82, 1.75) * k if h.small else Vector3(0.16, 0.95, 1.25) * k, Vector3(0, 0.69 if h.small else 0.88, 0) * k)

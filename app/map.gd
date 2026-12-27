@@ -222,9 +222,9 @@ func _pull(p: Vector2) -> void:
 		if d.length() > 8:  # as far round as the finger went, wherever it began
 			turn = wrapf(_turn + rad_to_deg(d.angle_to(_from)), -180, 180)
 	if thing(i):
-		stage.stand_thing(thing(i), spot, turn)
+		stage.push(thing(i), spot, turn)
 	else:
-		stage.stand(stage.people[i], spot, turn)
+		stage.walk(stage.people[i], spot, turn)
 	again()
 	changed.emit()
 

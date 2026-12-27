@@ -4,7 +4,7 @@ A small app for making comic panels and comic pages with little clay-style chara
 
 - Bring in up to six characters, and give each one a pose, a face and a mood (Joking, Every day, Boss fight).
 - Move and turn them on a small map seen from above.
-- Put objects into the picture: a campfire that glows at night, a chest, a table, a bed, a tent and more.
+- Put objects into the picture: a campfire that glows at night, a chest, a table, a bed, a tent and more. Characters can sit on the chairs and sleep in the beds.
 - Pick a place and a light, set the camera, add speech balloons.
 - Clone a character: new colors, a new name.
 - Put saved panels together on a comic page, with many layouts and frame edges.

@@ -60,7 +60,12 @@ class Person extends RefCounted:
 	var mood := ""  ## a face picked by hand, or "" for the pose's own
 	var spot := Vector2.ZERO  ## where they stand: across, and towards the camera
 	var turn := 0.0  ## degrees; 0 looks at the reader
+	var on: Thing  ## the chair they sit on, the bed they lie on (settle)
 
+const BODY := 0.15  ## so far people keep from objects
+const SEAT_HIGH := 0.303  ## the pose Chair is made for this height, this far to the front edge,
+const SEAT_DEEP := 0.166
+const PILLOW := 0.42  ## and Sleep for a pillow this far from the bed's middle
 const MOST := 6
 const SPOTS := Rect2(-1.15, -0.8, 2.3, 1.4)  ## where one can stand
 const MOST_THINGS := 10
@@ -364,11 +369,182 @@ func take_out(p: Person) -> void:
 	redraw()
 
 func stand(p: Person, spot: Vector2, turn: float) -> void:
-	p.spot = spot.clamp(SPOTS.position, SPOTS.end)
+	var free := FLOOR if p.pose in ["Chair", "Sleep"] else SPOTS  # a chair may stand further out
+	p.spot = spot.clamp(free.position, free.end)
 	p.turn = wrapf(turn, -180, 180)
-	p.hero.position = Vector3(p.spot.x, 0, p.spot.y)
-	p.hero.rotation_degrees.y = p.turn
+	settle()
+
+## What stands or sits on what, by where they are: a small object on a table, somebody on a chair or a bed; and how high that is.
+func settle() -> void:
+	for t in things:
+		t.under = null
+		t.up = 0.0
+		if t.kind in Thing.SMALL:
+			for o in things:
+				if o != t and o.kind in Thing.TOPS and o.under == null and _over(o, t.spot):
+					t.under = o
+					t.up = Thing.TOPS[o.kind] * o.size
+					break
+		t.stand(t.spot, t.turn)
+	var taken := []
+	for p in people:
+		p.on = null
+		var high := 0.0
+		var ahead := 0.0
+		var kinds: Dictionary = Thing.SEATS if p.pose == "Chair" else Thing.BEDS if p.pose == "Sleep" else {}
+		for t in things:
+			if t.kind in kinds and not t in taken and t.spot.distance_to(p.spot) < 0.02:
+				p.on = t
+				taken.append(t)
+				p.turn = t.turn
+				high = kinds[t.kind] * t.size - (SEAT_HIGH if p.pose == "Chair" else 0.0)
+				ahead = (t.size - 1.0) * (SEAT_DEEP if p.pose == "Chair" else -PILLOW)
+				break
+		var at := p.spot + Vector2(sin(deg_to_rad(p.turn)), cos(deg_to_rad(p.turn))) * ahead
+		p.hero.position = Vector3(at.x, high, at.y)
+		p.hero.rotation_degrees.y = p.turn
 	redraw()
+
+## Is this place on its top?
+static func _over(t: Thing, at: Vector2) -> bool:
+	return t.away(at) <= 0.0
+
+## The nearest chair (or bed) nobody else has.
+func free_one(p: Person, kinds: Dictionary) -> Thing:
+	var best: Thing
+	for t in things:
+		if t.kind in kinds and not people.any(func(o: Person) -> bool: return o != p and o.on == t):
+			if best == null or t.spot.distance_to(p.spot) < best.spot.distance_to(p.spot):
+				best = t
+	return best
+
+## Somebody takes on another pose: down onto a chair or a bed, or up from it. False when a chair is needed and there is no room for one more object.
+func take_pose(p: Person, pose: String) -> bool:
+	var before := p.on
+	var lay := p.pose == "Sleep"
+	if pose == p.pose:
+		return true
+	if pose == "Chair" or pose == "Sleep":
+		var its := free_one(p, Thing.SEATS if pose == "Chair" else Thing.BEDS)
+		if its == null and pose == "Chair":
+			if things.size() >= MOST_THINGS:
+				return false
+			var turned := 0.0 if lay else p.turn
+			put(things.map(func(t: Thing) -> Dictionary: return t.state()) + [{kind = "chair", spot = clear(p.spot, 0.24, [before]), turn = turned}])
+			its = things[-1]
+		p.pose = pose
+		if its:
+			stand(p, its.spot, its.turn)
+		else:  # on the floor, seen from the side, and nothing stands before them
+			var turned := 72.0 if p.spot.x <= 0 else -72.0
+			var long := func(s: Vector2) -> PackedVector2Array:
+				var pts := PackedVector2Array()
+				for c: Vector2 in [Vector2(-0.18, -0.6), Vector2(0.18, -0.6), Vector2(0.18, 0.55), Vector2(-0.18, 0.55)]:
+					pts.append(s + c.rotated(-deg_to_rad(turned)))
+				return pts
+			var those := things.filter(func(t: Thing) -> bool: return t.under == null and not t.kind in Thing.OPEN)
+			var spot := p.spot
+			if those.any(func(t: Thing) -> bool: return Thing.out_of(long.call(spot), t.corners()) != Vector2.ZERO):
+				for t: Thing in those:
+					if Thing.out_of(long.call(p.spot), t.corners()) != Vector2.ZERO:
+						spot.y = maxf(spot.y, t.spot.y + 0.5)
+			stand(p, _pushed(spot, long, those, SPOTS.grow_individual(-0.35, 0, -0.35, 0)), turned)  # head and feet stay on the map
+		return true
+	p.pose = pose
+	if before:  # up, and a step away from it: ahead of a chair, beside a bed
+		var a := deg_to_rad(before.turn)
+		var d := Vector2(sin(a), cos(a)) * (before.ground().end.y + BODY + 0.04) if before.kind in Thing.SEATS else Vector2(cos(a), -sin(a)) * (before.ground().end.x + BODY + 0.04)
+		if d.y < 0 and before.kind in Thing.BEDS:
+			d = -d  # on the reader's side
+		if not SPOTS.has_point(before.spot + d) and SPOTS.has_point(before.spot - d):
+			d = -d
+		stand(p, clear(before.spot + d, BODY, []), 0.0 if lay else p.turn)
+	elif lay:
+		stand(p, p.spot, 0.0)
+	else:
+		stand(p, p.spot, p.turn)
+	return true
+
+## The place nearest to this one where somebody (or something round) so big doesn't stand in an object; the same one when there is none.
+func clear(at: Vector2, r: float, but: Array) -> Vector2:
+	return _pushed(at, _round_one.bind(r), things.filter(func(t: Thing) -> bool: return not t in but and t.under == null and not t.kind in Thing.OPEN), SPOTS)
+
+func _pushed(at: Vector2, me: Callable, those: Array, within: Rect2, or_else := Vector2.INF) -> Vector2:
+	var s := at.clamp(within.position, within.end)
+	for go_round in 8:
+		var free := true
+		for t: Thing in those:
+			var d := Thing.out_of(me.call(s), t.corners())
+			if d.length() > 0.001:
+				s = (s + d * 1.001).clamp(within.position, within.end)
+				free = false
+		if free:
+			return s
+	return at.clamp(within.position, within.end) if or_else == Vector2.INF else or_else
+
+## From where it stands towards a place: straight there when that is free, else as far as it goes, on the side it comes from.
+func _towards(from: Vector2, to: Vector2, me: Callable, those: Array, within: Rect2) -> Vector2:
+	var goal := to.clamp(within.position, within.end)
+	if those.all(func(t: Thing) -> bool: return Thing.out_of(me.call(goal), t.corners()).length() < 0.001):
+		return goal
+	var s := _pushed(from, me, those, within, from)
+	for i in ceili(s.distance_to(goal) / 0.03) + 6:
+		var next := _pushed(s.move_toward(goal, 0.03), me, those, within, s)
+		if next.distance_to(goal) > s.distance_to(goal) - 0.0005:
+			break
+		s = next
+	return s
+
+## A finger drags somebody there: they stop at objects. Who sits or lies on something takes it along.
+func walk(p: Person, spot: Vector2, turn: float) -> void:
+	if p.on:
+		push(p.on, spot, turn)
+	elif p.pose == "Sleep":
+		stand(p, spot, turn)
+	else:
+		stand(p, _towards(p.spot, spot, _round_one, things.filter(func(t: Thing) -> bool: return t.under == null and not t.kind in Thing.OPEN), SPOTS), turn)
+
+static func _round_one(s: Vector2, r := BODY) -> PackedVector2Array:
+	var pts := PackedVector2Array()
+	for i in 12:
+		pts.append(s + Vector2.from_angle(TAU * i / 12.0) * r)
+	return pts
+
+## A finger drags an object there: it stops at others and at people, a small one goes up onto a table. What stands or sits on it comes along.
+func push(t: Thing, spot: Vector2, turn: float) -> void:
+	var was := t.spot
+	var by := wrapf(turn - t.turn, -180, 180)
+	var riding := things.filter(func(o: Thing) -> bool: return o.under == t)
+	var sitting := people.filter(func(p: Person) -> bool: return p.on == t)
+	t.turn = wrapf(turn, -180, 180)
+	var top: Thing
+	if t.kind in Thing.SMALL and riding.is_empty():
+		for o in things:
+			if o != t and o.kind in Thing.TOPS and o.under == null and _over(o, spot):
+				top = o
+				break
+	if top:  # its middle stays on the top
+		var g := top.ground().grow(-0.03)
+		t.spot = top.spot + (spot - top.spot).rotated(deg_to_rad(top.turn)).clamp(g.position, g.end).rotated(-deg_to_rad(top.turn))
+	else:
+		var those := things.filter(func(o: Thing) -> bool: return o != t and o.under == null and not (o.kind == "bedroll" or t.kind == "bedroll" or o.kind == "tent" or t.kind == "tent"))
+		var walls := FLOOR
+		var s := _towards(was, spot, t.corners, those, walls)
+		if not t.kind in Thing.OPEN:  # and people stand in its way
+			for p in people:
+				if p.on == null and p.pose != "Sleep" and Thing.out_of(t.corners(s), _round_one(p.spot)).length() > 0.001:
+					var d := Thing.out_of(t.corners(s), _round_one(p.spot))
+					s = _pushed(s + d * 1.001, t.corners, those, walls, was)
+					if Thing.out_of(t.corners(s), _round_one(p.spot)).length() > 0.002:
+						s = was
+		t.spot = s
+	for o: Thing in riding:
+		o.spot = t.spot + (o.spot - was).rotated(-deg_to_rad(by))
+		o.turn = wrapf(o.turn + by, -180, 180)
+	for p: Person in sitting:
+		p.spot = t.spot
+		p.turn = t.turn
+	settle()
 
 ## Exactly these objects ({kind, spot, turn}, as a panel keeps them); one that is here already stays.
 func put(list: Array) -> void:
@@ -383,7 +559,9 @@ func put(list: Array) -> void:
 		if not t.node.get_parent():
 			vp.add_child(t.node)
 		things.append(t)
-		stand_thing(t, w.get("spot", Vector2.ZERO), w.get("turn", 0.0))
+		t.size = Thing.sound(w.get("size", 1.0))
+		t.spot = (w.get("spot", Vector2.ZERO) as Vector2).clamp(FLOOR.position, FLOOR.end)
+		t.turn = w.get("turn", 0.0)
 	for t: Thing in before:
 		t.node.queue_free()
 	var fires := things.filter(func(t: Thing) -> bool: return t.lamp != null)
@@ -392,11 +570,7 @@ func put(list: Array) -> void:
 		fires[i].lamp.light_energy = _fire
 	if held >= things.size():
 		held = -1
-	redraw()
-
-func stand_thing(t: Thing, spot: Vector2, turn: float) -> void:
-	t.stand(spot.clamp(FLOOR.position, FLOOR.end), turn)
-	redraw()
+	settle()
 
 ## A free spot for a new object: small ones in front, but not before anybody, big ones behind the people.
 func room_for(kind: String) -> Vector2:
@@ -435,6 +609,17 @@ func show_thing(t: Thing) -> void:
 		v.far += 0.1
 		look(v)
 
+## The camera slides sideways until this one is in the picture, when it can't step back any further.
+func slide_to(who: int) -> void:
+	for i in 30:
+		var r := hero_rect(who)
+		var out := r.position.x if r.position.x < 0 else maxf(0, r.end.x - size.x)
+		if absf(out) < 1 or r.size.x > size.x:
+			return
+		var v := view.duplicate()
+		v.at.x += signf(out) * 0.05
+		look(v)
+
 ## The camera steps back until everyone fits.
 func everyone() -> void:
 	if people.is_empty():
@@ -442,8 +627,9 @@ func everyone() -> void:
 	var a := INF
 	var b := -INF
 	for p in people:
-		a = minf(a, p.spot.x)
-		b = maxf(b, p.spot.x)
+		var lies := 0.32 * absf(sin(deg_to_rad(p.turn))) if p.pose == "Sleep" else 0.0
+		a = minf(a, p.spot.x - lies)
+		b = maxf(b, p.spot.x + lies)
 	var wide := size.x / maxf(size.y, 1)
 	var cat := people.any(func(p: Person) -> bool: return p.hero.small)  # it sits in front, low in the picture
 	if people.all(func(p: Person) -> bool: return p.hero.small):
@@ -454,10 +640,11 @@ func everyone() -> void:
 func _draw_ring() -> void:
 	if held >= 0 and held < things.size():
 		var line := PackedVector2Array()
+		var high := things[held].up + 0.01
 		for s in things[held].rim():
-			if cam.is_position_behind(Vector3(s.x, 0.01, s.y)):
+			if cam.is_position_behind(Vector3(s.x, high, s.y)):
 				return
-			line.append(cam.unproject_position(Vector3(s.x, 0.01, s.y)) * size / Vector2(vp.size))
+			line.append(cam.unproject_position(Vector3(s.x, high, s.y)) * size / Vector2(vp.size))
 		_ring.draw_polyline(line, Color("f2b544"), 2.5, true)
 		return
 	if people.size() < 2 or chosen >= people.size():
@@ -465,7 +652,7 @@ func _draw_ring() -> void:
 	var pts := PackedVector2Array()
 	for i in 49:
 		var d := Vector2.from_angle(TAU * i / 48.0) * (0.16 if people[chosen].hero.small else 0.30)
-		var at := people[chosen].hero.position + Vector3(d.x, 0.01, d.y)
+		var at := Vector3(people[chosen].hero.position.x + d.x, 0.01 + (people[chosen].hero.position.y if people[chosen].pose == "Sleep" else 0.0), people[chosen].hero.position.z + d.y)
 		if cam.is_position_behind(at):
 			return
 		pts.append(cam.unproject_position(at) * size / Vector2(vp.size))

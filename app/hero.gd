@@ -140,8 +140,63 @@ func _take(scene: Node, state: GLTFState) -> bool:
 		if away.values().any(func(a: Array) -> bool: return String(m.name) in a):
 			_parts[String(m.name)] = m
 	_true_colours(scene)
+	_more_poses(state.json)
 	_glad()
 	return true
+
+## Poses made after the character's file was: the app brings them (sets/moves.json, by workshop/moves.sh), so nobody has to be
+## downloaded again for a new pose. Whose they are is told by the bones.
+static var _moves := {}
+
+func _more_poses(json: Dictionary) -> void:
+	if _moves.is_empty():
+		_moves = (load("res://sets/moves.json") as JSON).data
+	var its: Dictionary = _moves.get(_sign(json), {})
+	var before := player.get_animation_list()
+	if its.is_empty() or before.is_empty() or player.get_animation(before[0]).get_track_count() == 0:
+		return
+	var lib := player.get_animation_library(player.find_animation_library(player.get_animation(before[0])))
+	var root := String(player.get_animation(before[0]).track_get_path(0)).get_slice(":", 0)
+	var bones := _bones(json).keys()
+	bones.sort()
+	for n: String in its.poses:
+		var p: Dictionary = its.poses[n]
+		var at := Marshalls.base64_to_raw(p.at).to_float32_array()
+		if pose_faces.has(n) or at.size() != bones.size() * 7:
+			continue
+		var a := Animation.new()
+		for i in bones.size():
+			var where := NodePath("%s:%s" % [root, bones[i]])
+			var t := a.add_track(Animation.TYPE_POSITION_3D)
+			a.track_set_path(t, where)
+			a.position_track_insert_key(t, 0.0, Vector3(at[i * 7], at[i * 7 + 1], at[i * 7 + 2]))
+			t = a.add_track(Animation.TYPE_ROTATION_3D)
+			a.track_set_path(t, where)
+			a.rotation_track_insert_key(t, 0.0, Quaternion(at[i * 7 + 3], at[i * 7 + 4], at[i * 7 + 5], at[i * 7 + 6]).normalized())
+		lib.add_animation(n, a)
+		away[n] = p.away
+		var faces_now := pose_faces  # behind Sit, where one looks for them
+		pose_faces = {}
+		var late := faces_now.has("Hurt")
+		for k: String in faces_now:
+			if late and k == "Cheer":
+				pose_faces[n] = p.face
+			pose_faces[k] = faces_now[k]
+		pose_faces[n] = p.face
+
+## The bones of a file: name -> where each one starts from its parent.
+static func _bones(json: Dictionary) -> Dictionary:
+	var all := {}
+	for i: int in json.skins[0].joints if json.get("skins", []) else []:
+		all[String(json.nodes[i].get("name", ""))] = json.nodes[i].get("translation", [0, 0, 0])
+	return all
+
+## The same for the same bones, whoever wrote the file (pack_moves.py works it out in the same way).
+static func _sign(json: Dictionary) -> String:
+	var b := _bones(json)
+	var names := b.keys()
+	names.sort()
+	return ";".join(names.map(func(n: String) -> String: return n + ",".join(b[n].map(func(v: float) -> String: return str(floori(v * 1000 + 0.5)))))).md5_text()
 
 ## The faces keep their colours on the mesh itself. A GLB stores those in linear light, but the Compatibility renderer shows them
 ## as they are, without converting: brows came out nearly black and lips bright red. (The other renderers do convert.)
