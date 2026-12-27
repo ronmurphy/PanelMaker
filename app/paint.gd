@@ -30,7 +30,12 @@ static func palette(name_: String, parts: Dictionary) -> Dictionary:
 
 # ---- clones: another name and other colours for a kept hero, a few words each. Their key is the hero's with a number: "Goblin~2", "Goblin~2@1"
 
+static var extra := {}  ## clones that aren't kept (yet): the stand-ins of a game night (tale.gd)
+
 static func clones() -> Dictionary:  ## "Goblin~2" -> {name, colors: {part: Color}}
+	return kept_clones().merged(extra)
+
+static func kept_clones() -> Dictionary:
 	var f := FileAccess.open(CLONES, FileAccess.READ)
 	var v: Variant = f.get_var() if f else null
 	return v if v is Dictionary else {}
@@ -40,17 +45,20 @@ static func clones_of(body: String) -> Array:
 
 ## Keeps it and gives its key; "" when there is no room to write. An empty `key` makes a new one.
 static func keep_clone(body: String, key: String, name_: String, colors: Dictionary) -> String:
-	var all := clones()
+	var all := kept_clones()
 	if key == "":
-		var n := 2
-		for k: String in all:
-			n = maxi(n, int(k.get_slice("~", 1)) + 1)  # a number is never used again while a later one is there
-		key = "%s~%d" % [body, n]
+		key = free_key(body)
 	all[key] = {name = name_, colors = colors}
 	return key if _write(all) else ""
 
+static func free_key(body: String) -> String:
+	var n := 2
+	for k: String in clones():
+		n = maxi(n, int(k.get_slice("~", 1)) + 1)  # a number is never used again while a later one is there
+	return "%s~%d" % [body, n]
+
 static func drop_clone(key: String) -> void:
-	var all := clones()
+	var all := kept_clones()
 	all.erase(key)
 	_write(all)
 

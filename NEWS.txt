@@ -1,1 +1,1 @@
-New: make a comic page from a game night saved by Character Companion (under Pages). Damaged character files are now refused.
+New: a game night can become a comic of many pages ("Tick everything"), and heroes without a model get a recolored hero instead of a monster.

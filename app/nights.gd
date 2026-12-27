@@ -103,6 +103,7 @@ static func moments(events: Array) -> Array:
 	var map := {n = 0, name = ""}
 	var light := ""
 	var fighting := false
+	var round_ := 0
 	var fx := {}  # the last effect on the table: the dice of the hit that follows are on it
 	var begin := 0
 	for e: Dictionary in events:
@@ -137,6 +138,7 @@ static func moments(events: Array) -> Array:
 				tokens.erase(str(e.get("id")))
 			"fight":
 				var now := not _dict(e.get("f")).is_empty()
+				round_ = int(_num(_dict(e.get("f")).get("round")))
 				if now and not fighting:
 					out.append(_scene(t, "threat", "The fight begins", "", 4.0, party, tokens, map, light))
 				elif fighting and not now:
@@ -157,11 +159,12 @@ static func moments(events: Array) -> Array:
 					var with := fx if l.get("k") == "hit" and not fx.is_empty() and t - fx.seen < 60.0 and str(fx.get("to_id", "")) == str(l.get("to_id", fx.get("to_id", ""))) else {}
 					if not with.is_empty():
 						fx = {}
-					lines[id] = {t = t, fx = with, line = l.duplicate(true), map = map, light = light, tokens = tokens.duplicate(true), party = party.duplicate()}
+					lines[id] = {t = t, fx = with, line = l.duplicate(true), map = map, light = light, round = round_, tokens = tokens.duplicate(true), party = party.duplicate()}
 	for id: String in lines:
 		var m := _of_line(lines[id])
 		lines[id].moment = m
 		if not m.is_empty():
+			m.round = lines[id].round
 			out.append(m)
 	for id: String in hearts:
 		var h: Dictionary = hearts[id]
@@ -185,6 +188,7 @@ static func moments(events: Array) -> Array:
 	for m: Dictionary in out:
 		var d := Time.get_datetime_dict_from_unix_time(begin + int(m.t))
 		m.time = "%d:%02d" % [(int(d.hour) + 11) % 12 + 1, d.minute] if begin else "%d min" % (m.t / 60.0)
+		m.when = m.time + (" · round %d" % m.round if m.get("round", 0) > 0 else "")
 	return out
 
 static func _best_first(all: Array) -> Array:

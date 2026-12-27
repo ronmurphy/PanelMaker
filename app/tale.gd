@@ -13,6 +13,12 @@ const MONSTERS := ["Goblin", "Bandit", "Skeleton", "Zombie"]
 const KINDS := {undead = ["Skeleton", "Zombie"], humanoid = ["Bandit", "Goblin"], fey = ["Goblin", "Bandit"], fiend = ["Zombie", "Goblin"]}
 const BODIES := 7  ## read and waiting, at most: each takes much of a phone's memory
 const DRAFT := 900
+const DRAFTS := 12  ## large ones at a time; every moment keeps a small one
+## Who has no model of their own is a hero in other colours, never a monster.
+const LOOKS := [{hair = "2a2320", cloak = "8c2430", clothes = "5c2a2a", leather = "3e2a1e", skin = "a9714e"}, {hair = "e2c178", cloak = "2f7f7a", clothes = "2c5a5a", leather = "6a4a2c", skin = "f0c3a0"},
+	{hair = "17161c", cloak = "6a3a8c", clothes = "43285c", leather = "4a3040", skin = "7a4a32"}, {hair = "d9d6d0", cloak = "c08a2c", clothes = "7a5520", leather = "54402c", skin = "e6b594"},
+	{hair = "6e2f1a", cloak = "3f6fa8", clothes = "2f4668", leather = "4c3626", skin = "c98d6d"}, {hair = "4a3222", cloak = "5f7a2e", clothes = "46552a", leather = "38302a", skin = "8d5a3c"},
+	{hair = "a8794a", cloak = "b5562a", clothes = "6e3a24", leather = "5a4632", skin = "dba482"}, {hair = "3a3a44", cloak = "7d8794", clothes = "4a525e", leather = "2e2a2c", skin = "5f3a28"}]
 
 var desk: Control  ## main.gd
 var step := ""  ## "nights", "cast", "list", "page", "slide"
@@ -20,6 +26,9 @@ var all := []  ## the night's moments (Nights.moments)
 var ticked := {}  ## a moment's number -> true
 var picks := []  ## the page: a moment's number for each frame, -1 for none
 var kept := []  ## Slide: the frames that have their picture
+var sheets := []  ## every page of the comic: {page, picks, kept}; view.page, picks and kept are those of the one in sight
+var leaf := 0  ## which one that is
+var everything := false  ## the list shows every moment, not only the best
 var at := 0  ## Slide: the moment under the knob
 var plays := {}  ## a name in the night -> who plays them: a hero's file name, "" for nobody
 var places := {}  ## a map's number -> {place, light}
@@ -31,6 +40,7 @@ var _gone := false
 var _pressed := -1000
 var _stage := Stage.new()
 var _bodies: Array[Stage.Person] = []
+var _smalls := {}  ## a moment's number -> its small picture
 var _asked := []  ## moments to draw, the most wanted first
 var _states := {}  ## a moment's number -> its panel, as main.gd's state()
 var _drawing := false
@@ -100,6 +110,17 @@ func _unhandled_key_input(e: InputEvent) -> void:
 
 func _exit_tree() -> void:
 	Comic.drafts.clear()
+	_drop_extras()
+
+## The stand-ins that no kept picture needs.
+func _drop_extras() -> void:
+	var here := Paint.kept_clones()
+	for k: String in Paint.extra:
+		if not here.has(k):
+			for s: int in desk.STYLES:
+				DirAccess.remove_absolute(desk.HEROES.path_join(desk._file(k, s) + ".png"))
+				desk.pics.erase(desk._file(k, s))
+	Paint.extra.clear()
 
 ## Android sends its Back twice: as a key and as a wish to go back.
 func key_back() -> void:
@@ -217,12 +238,17 @@ func turn_to(t: String) -> void:
 	if t == "List":
 		show_step("list")
 		return
-	if picks.is_empty():
+	if sheets.is_empty():
+		_first_sheet()
 		_lay("Action", [])
-	kept = picks.map(func(p: int) -> bool: return p >= 0)
+	_stow()
+	for s: Dictionary in sheets:
+		s.kept = s.picks.map(func(p: int) -> bool: return p >= 0)
+	kept = sheets[leaf].kept
 	view.chosen = maxi(0, kept.find(false))
 	show_step("slide")
-	_chose()
+	if false in kept:  # else the page is full: a tap on a frame is what changes it
+		_chose()
 
 func _line(t: String) -> void:
 	var l := Label.new()
@@ -287,8 +313,12 @@ func open(n: Dictionary) -> void:
 		tell("Nothing happened in that night that could be a picture.", 5)
 		return
 	ticked.clear()
-	picks.clear()
-	kept.clear()
+	picks = []
+	kept = []
+	sheets.clear()
+	leaf = 0
+	everything = false
+	_drop_extras()
 	at = 0
 	plays.clear()
 	places.clear()
@@ -311,6 +341,7 @@ func _find_players() -> void:
 		if desk._any_style(c) != "":
 			here[Nights.plain(Paint.clones()[c].name)] = c
 	var spare := here.values().filter(func(k: String) -> bool: return not k in MONSTERS and not "~" in k and not k in ["Calico", "Ginger"])
+	var bodies := spare.duplicate()
 	var folk := {}
 	for m: Dictionary in all:
 		for c: Dictionary in m.cast:
@@ -336,6 +367,9 @@ func _find_players() -> void:
 					plays[n] = key
 					spare.erase(key)
 				continue
+			if c.hero and spare.is_empty() and not bodies.is_empty():
+				plays[n] = _stand_in(n, bodies)
+				continue
 			var from: Array = spare if c.hero and spare else KINDS.get(c.type.to_lower(), MONSTERS).filter(func(k: String) -> bool: return k in here.values())
 			if from.is_empty():
 				from = here.values()
@@ -343,6 +377,19 @@ func _find_players() -> void:
 			plays[n] = from.reduce(func(a: String, b: String) -> String: return b if used.call(b) < used.call(a) else a)  # whoever is in it least
 			if c.hero:
 				spare.erase(plays[n])
+
+## A hero in other colours, with this one's name. Kept as a clone only when a picture with them is kept.
+func _stand_in(n: String, bodies: Array) -> String:
+	var used := func(b: String) -> int: return plays.values().filter(func(k: String) -> bool: return desk._body(k) == b).size()
+	var key := Paint.free_key(bodies.reduce(func(a: String, b: String) -> String: return b if used.call(b) < used.call(a) else a))
+	Paint.extra[key] = {name = Nights.short(n), colors = {}, look = LOOKS[Paint.extra.size() % LOOKS.size()]}  # which parts there are, the file says (_body)
+	return key
+
+func _face(k: String) -> Texture2D:
+	if k == "":
+		return _none
+	var t: Texture2D = desk._face_of(_key_of(k))
+	return t if t else desk._face_of(_key_of(desk._body(k)))
 
 static func _first_place(m: Dictionary) -> Dictionary:
 	var n: String = m.map.name.to_lower()
@@ -358,7 +405,7 @@ func _cast_page() -> void:
 	var g := GridContainer.new()
 	g.columns = maxi(3, int(minf(size.x, 720) / 112))
 	for n: String in plays:
-		g.add_child(_card(Nights.short(n), desk._face_of(_key_of(plays[n])) if plays[n] != "" else _none, false, _choose_player.bind(n)))
+		g.add_child(_card(Nights.short(n), _face(plays[n]), false, _choose_player.bind(n)))
 	_list.add_child(g)
 	var maps := {}
 	for m: Dictionary in all:
@@ -394,7 +441,7 @@ func _choose_player(n: String) -> void:
 	g.columns = maxi(3, int(minf(size.x, 720) / 112))
 	var who: Array = desk._known().map(func(k: String) -> String: return desk._base(k)) + Paint.clones().keys().filter(func(k: String) -> bool: return desk._any_style(k) != "")
 	for k: String in who + [""]:
-		g.add_child(_card(desk._title(k) if k != "" else "Leave out", desk._face_of(_key_of(k)) if k != "" else _none, plays[n] == k, func() -> void:
+		g.add_child(_card(desk._title(k) if k != "" else "Leave out", _face(k), plays[n] == k, func() -> void:
 			plays[n] = k
 			_forget_drawings()
 			show_step("cast")))
@@ -427,23 +474,41 @@ func _list_page() -> void:
 	_add("Who and where", func() -> void:
 		_before = "list"
 		show_step("cast"))
-	var shown := Nights.best(all, 24)
+	var shown := range(all.size()) if everything else Nights.best(all, 24)
+	var full := shown.all(func(i: int) -> bool: return ticked.has(i))
+	_add("Untick everything" if full else "Tick everything", func() -> void:
+		ticked.clear()
+		if not full:
+			for i: int in shown:
+				ticked[i] = true
+		show_step("list"))
+	if all.size() > shown.size():
+		_add("Show all %d moments" % all.size(), func() -> void:
+			everything = true
+			show_step("list"))
 	for i: int in ticked:
 		if not i in shown:
 			shown.append(i)
 	shown.sort()
 	for i: int in shown:
 		_list.add_child(_moment(i))
+	_count()
 	_ask_for_all(shown)
+
+## Six fit on a page, but that is one plain grid: a longer comic has five at most, with more lively layouts.
+static func _pages_for(n: int) -> int:
+	return 1 if n <= 6 else ceili(n / 5.0)
+
+func _count() -> void:
+	var n := _pages_for(ticked.size())
+	_make.text = "Make my comic" if n < 2 else "Make my comic: %d pages" % n
 
 func _moment(i: int) -> Button:
 	var m: Dictionary = all[i]
 	var b: Button = desk._button("", func() -> void:
-		if not ticked.has(i) and ticked.size() >= 6:
-			tell("A page has room for six. Take another one off first.")
-		elif not ticked.erase(i):
+		if not ticked.erase(i):
 			ticked[i] = true
-		_list.queue_redraw()
+		_count()
 		for c: Button in _cards.values():
 			c.queue_redraw())
 	b.name = "Moment%d" % i
@@ -476,8 +541,8 @@ func _moment(i: int) -> Button:
 		y += 25
 	b.draw.connect(func() -> void:
 		var font := get_theme_default_font()
-		b.draw_string(font, Vector2(100, 82), m.time, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, desk.DIM)
-		_sign(b, m.sign, Vector2(158, 77), 9)
+		b.draw_string(font, Vector2(100, 82), m.when, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, desk.DIM)
+		_sign(b, m.sign, Vector2(maxf(158, 118 + font.get_string_size(m.when, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x), 77), 9)
 		var c := Vector2(b.size.x - 26, 70)
 		var on := ticked.has(i)
 		b.draw_circle(c, 14, desk.GOLD if on else desk.BACK, true, -1, true)
@@ -533,11 +598,90 @@ func make() -> void:
 		return
 	var now := ticked.keys()
 	now.sort()
-	var was := picks.filter(func(p: int) -> bool: return p >= 0)
+	_stow()
+	var was := []
+	for s: Dictionary in sheets:
+		was.append_array(s.picks)
 	was.sort()
-	if was != now or picks.has(-1):  # else the page stays as the player left it
-		_lay({1: "One", 2: "Two", 3: "Three", 4: "Manga", 5: "Action", 6: "Six"}[now.size()], now)
+	if was != now:  # else the pages stay as the player left them
+		_first_sheet()
+		var many := _pages_for(now.size())
+		var from := 0
+		for k in many:  # evenly: seven are four and three, not six and one
+			if k > 0:
+				sheets.append({page = Comic.fresh(), picks = [], kept = []})
+				_open_sheet(k)
+			var some := now.slice(from, from + (now.size() - from + many - k - 1) / (many - k))
+			from += some.size()
+			var fits: Array = Comic.LAYOUTS.keys().filter(func(n: String) -> bool: return Comic.LAYOUTS[n].size() + 1 == some.size())
+			var first := fits.find({1: "One", 2: "Two", 3: "Three", 4: "Manga", 5: "Action", 6: "Six"}[some.size()])
+			_lay(fits[(first + k) % fits.size()], some)  # two pages after each other look different
+		_stow()
+	_open_sheet(0)
 	show_step("page")
+
+# ---- more than one page
+
+func _first_sheet() -> void:
+	sheets = [{page = Comic.fresh(), picks = [], kept = []}]
+	leaf = 0
+	view.page = sheets[0].page
+	picks = []
+	kept = []
+
+## What is in sight goes back among the pages.
+func _stow() -> void:
+	if leaf < sheets.size():
+		sheets[leaf].merge({page = view.page, picks = picks, kept = kept}, true)
+
+func _open_sheet(k: int) -> void:
+	_stow()
+	leaf = k
+	view.page = sheets[k].page
+	picks = sheets[k].picks
+	kept = sheets[k].kept
+	view.chosen = 0
+	_fill()
+
+func turn_page(by: int) -> void:
+	if working or leaf + by < 0 or leaf + by >= sheets.size():
+		return
+	_open_sheet(leaf + by)
+	if step == "slide":
+		view.chosen = maxi(0, kept.find(false))
+		if false in kept:
+			_chose()
+			return
+	show_step(step)
+
+## Slide: the page is full, the night goes on.
+func one_more() -> void:
+	sheets.append({page = Comic.fresh(), picks = [], kept = []})
+	at = mini(at + 1, all.size() - 1)
+	_open_sheet(sheets.size() - 1)
+	_lay("Action", [])
+	kept = picks.map(func(_p: int) -> bool: return false)
+	_chose()
+
+func _which_page() -> void:
+	if sheets.size() < 2:
+		return
+	var row := HBoxContainer.new()
+	row.name = "Which"
+	for by: int in [-1, 1]:
+		var b: Button = desk._button("<" if by < 0 else ">", func() -> void: turn_page.call_deferred(by))
+		b.custom_minimum_size = Vector2(64, 46)
+		b.disabled = leaf + by < 0 or leaf + by >= sheets.size()
+		b.modulate.a = 0.35 if b.disabled else 1.0
+		b.mouse_filter = MOUSE_FILTER_PASS
+		row.add_child(b)
+	var l := Label.new()
+	l.text = "Page %d of %d" % [leaf + 1, sheets.size()]
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.size_flags_horizontal = SIZE_EXPAND_FILL
+	row.add_child(l)
+	row.move_child(l, 1)
+	_list.add_child(row)
 
 ## The pictures into the frames; those that aren't drawn yet are asked for.
 func _fill() -> void:
@@ -565,6 +709,7 @@ func _chose() -> void:
 	show_step(step)
 
 func _page_page() -> void:
+	_which_page()
 	_line("Another moment for picture %d" % (view.chosen + 1))
 	var s := ScrollContainer.new()
 	s.name = "Others"
@@ -598,22 +743,25 @@ func _page_page() -> void:
 	_add("Try another page", func() -> void:
 		_lay("", picks)
 		show_step("page"))
-	_small("Save keeps the page under Your pages. There you add words, edges and more.")
+	_small("Save keeps %s under Your pages. There you add words, edges and more." % ("the page" if sheets.size() < 2 else "all %d pages" % sheets.size()))
 
 # ---- the slider
 
 func _slide_page() -> void:
+	_which_page()
 	var open_ := kept.count(false)
 	var m: Dictionary = all[at]
-	_line("%s   %s" % [m.time, m.title])
+	_line("%s   %s" % [m.when, m.title])
 	if m.sub != "":
 		_small(m.sub)
 	if open_ > 0:
 		_add("Use this picture", use, true)
 		_small("Picture %d of %d. Slide to another moment, or tap a frame to change it." % [view.chosen + 1, picks.size()])
 	else:
-		_line("Your page is full")
+		_line("This page is full")
 		_small("Tap Save, or tap a frame to change it.")
+		if leaf == sheets.size() - 1:
+			_add("One more page", one_more, true)
 	_add("Who and where", func() -> void:
 		_before = "slide"
 		show_step("cast"))
@@ -671,10 +819,15 @@ func _on_slider(e: InputEvent) -> void:
 
 func _forget_drawings() -> void:
 	Comic.drafts.clear()
+	_smalls.clear()
 	_states.clear()
 	_asked.clear()
 	if not picks.is_empty():
 		_fill()
+
+## On the page a moment is large, anywhere else small is enough.
+func _drawn(i: int) -> bool:
+	return Comic.drafts.has("draft-%d" % i) if i in picks and step in ["page", "slide"] else _smalls.has(i)
 
 func _ask(i: int) -> void:
 	if Comic.drafts.has("draft-%d" % i):
@@ -684,17 +837,17 @@ func _ask(i: int) -> void:
 	_draw_them()
 
 func _ask_for_all(these: Array) -> void:
-	_asked = these.filter(func(i: int) -> bool: return not Comic.drafts.has("draft-%d" % i))
+	_asked = these.filter(func(i: int) -> bool: return not _drawn(i))
 	_draw_them()
 
 func _show_on(i: int) -> void:
-	if not _cards.has(i) or not is_instance_valid(_cards[i]) or not Comic.drafts.has("draft-%d" % i):
+	if not _cards.has(i) or not is_instance_valid(_cards[i]) or not _smalls.has(i):
 		return
 	var b: Button = _cards[i]
 	if b.has_node("Pic"):
-		(b.get_node("Pic") as TextureRect).texture = Comic.drafts["draft-%d" % i].small
+		(b.get_node("Pic") as TextureRect).texture = _smalls[i]
 	else:
-		b.icon = Comic.drafts["draft-%d" % i].small
+		b.icon = _smalls[i]
 
 func _draw_them() -> void:
 	if _drawing:
@@ -712,14 +865,17 @@ func _draw_them() -> void:
 			if not _gone and _states.has(i) or i in picks or _cards.has(i):
 				_asked.append(i)
 			continue
-		var tex := ImageTexture.create_from_image(img)
-		var part := AtlasTexture.new()
-		part.atlas = tex
-		part.region = Rect2(DRAFT / 4.0, DRAFT / 4.0, DRAFT / 2.0, DRAFT / 2.0)
-		Comic.drafts["draft-%d" % i] = {about = a, tex = tex, small = part}
+		var little := img.get_region(Rect2i(DRAFT / 4, DRAFT / 4, DRAFT / 2, DRAFT / 2))
+		little.resize(224, 224, Image.INTERPOLATE_LANCZOS)
+		_smalls[i] = ImageTexture.create_from_image(little)
+		if i in picks:
+			Comic.drafts["draft-%d" % i] = {about = a, tex = ImageTexture.create_from_image(img), small = _smalls[i]}
+			for k: String in Comic.drafts.keys():  # the oldest first
+				if Comic.drafts.size() > DRAFTS and not int(k.trim_prefix("draft-")) in picks:
+					Comic.drafts.erase(k)
 		_show_on(i)
 		for f in picks.size():
-			if picks[f] == i:
+			if picks[f] == i and Comic.drafts.has("draft-%d" % i):
 				Comic.frame(view.page, f).pic = "draft-%d" % i
 		view.queue_redraw()
 		await get_tree().process_frame
@@ -819,7 +975,14 @@ func _body(key: String) -> Stage.Person:
 	else:
 		h.soften()
 		if "~" in key:
-			await Paint.wear(h, Paint.clones()[desk._base(key)].colors, self)
+			var x: Dictionary = Paint.extra.get(desk._base(key), {})
+			if x and x.colors.is_empty():
+				for part: String in Paint.names(h.parts):
+					if x.look.has(Paint.ROLES.get(part, "")):
+						x.colors[part] = Color(x.look[Paint.ROLES[part]])
+			await Paint.wear(h, Paint.clones()[desk._base(key)].colors, self, 1024 if x else 0)
+			if x and desk._face_of(key) == null:
+				await desk._small_pictures(h, key, true)
 	var p := Stage.Person.new()
 	p.key = key
 	p.hero = h
@@ -837,58 +1000,93 @@ func change() -> void:
 		desk.pages.change()
 
 func save() -> void:
-	if picks.all(func(p: int) -> bool: return p < 0):
+	_stow()
+	if sheets.all(func(s: Dictionary) -> bool: return s.picks.all(func(p: int) -> bool: return p < 0)):
 		tell("There is no picture on the page yet.")
 	elif await _keep():
 		desk.show_tab("Pictures")
-		desk.tell("Your comic page is here. Tap a frame, then Change it, to add words.", 6)
+		desk.tell("Your comic %s here. Tap a frame, then Change it, to add words." % ("page is" if sheets.size() < 2 else "pages are all"), 6)
 
-## The pictures large, among the kept panels, and the page among the pages. Then this one shuts.
+## The pictures large, among the kept panels, and the pages among the pages. Then this one shuts, with the page that was in sight open.
 func _keep() -> bool:
 	if working:
 		return false
 	working = true
 	while _drawing:
 		await get_tree().process_frame
-	var page := Comic.fresh()
+	_stow()
 	var old: Dictionary = desk.pages.view.page
-	if old.has("id") and old.frames.all(func(f: Dictionary) -> bool: return f.pic == ""):
-		page.id = old.id  # an empty page takes it
-	page.rtl = old.get("rtl", false)
-	page.paper = old.get("paper", "White")
-	page.layout = view.page.layout
-	page.cuts = view.page.cuts.duplicate(true)
+	var empty: bool = old.has("id") and old.frames.all(func(f: Dictionary) -> bool: return f.pic == "")
 	var made := {}
+	var written := []
+	var opens := ""
 	var ok := true
-	for f in picks.size():
-		if picks[f] < 0:
-			continue
-		tell("Drawing picture %d of %d" % [f + 1, picks.size()], 0)
-		if not made.has(picks[f]):
-			var s := panel_of(picks[f])
-			await _set_up(s)
-			var a := _stage.for_page()
-			a.state = s.duplicate(true)
-			for w: Dictionary in a.state.people:
-				w.erase("does")
-			var img := await _stage.picture()
-			made[picks[f]] = Comic.keep_panel(await _stage.wide_picture(), img, a)
-			ok = ok and made[picks[f]] != ""
-		var to := Comic.frame(page, f)
-		var from := Comic.frame(view.page, f)
-		to.pic = made[picks[f]]
-		to.move = from.move
-		to.zoom = from.zoom
+	var todo := sheets.filter(func(s: Dictionary) -> bool: return s.picks.any(func(p: int) -> bool: return p >= 0) and (sheets.size() == 1 or step != "slide" or true in s.kept))  # one more page, and nothing used on it
+	if todo.is_empty():
+		todo = [sheets[leaf]]
+	var all_ := {}
+	for s: Dictionary in todo:
+		for p: int in s.picks:
+			if p >= 0:
+				all_[p] = true
+	for s: Dictionary in todo:
+		var page := Comic.fresh()
+		while page.id in written:
+			await get_tree().process_frame
+			page.id = Comic.stamp()
+		if empty and written.is_empty():
+			page.id = old.id  # an empty page takes it
+		page.rtl = old.get("rtl", false)
+		page.paper = old.get("paper", "White")
+		page.layout = s.page.layout
+		page.cuts = s.page.cuts.duplicate(true)
+		for f: int in s.picks.size():
+			var i: int = s.picks[f]
+			if i < 0 or not ok:
+				continue
+			if not made.has(i):
+				tell("Drawing picture %d of %d" % [made.size() + 1, all_.size()], 0)
+				made[i] = await _large(i)
+				ok = made[i] != ""
+			var to := Comic.frame(page, f)
+			var from := Comic.frame(s.page, f)
+			to.pic = made[i]
+			to.move = from.move
+			to.zoom = from.zoom
+		ok = ok and Comic.keep_page(page)
+		written.append(page.id)
+		if s == sheets[leaf] or opens == "":
+			opens = page.id
+			if page.id == old.get("id"):
+				desk.pages.view.page = page  # else the empty one would be written over it
+		if not ok:
+			break
 	working = false
-	if not ok or not Comic.keep_page(page):
+	if not ok:
 		for id: String in made.values():
 			if id != "":
 				Comic.throw_panel(id)
+		for id: String in written:
+			DirAccess.remove_absolute(Comic.PAGES.path_join(id + ".dat"))
+		if empty:
+			desk.pages.view.page = old
 		_fill()
 		tell("It couldn't be kept. Is there room left?", 6)
 		return false
-	if page.id == old.get("id"):
-		desk.pages.view.page = page  # else the empty one would be written over it
-	desk.pages.go(page.id)
+	desk.pages.go(opens)
 	leave()
 	return true
+
+## One moment, kept as a panel, and whoever stands in for somebody there as a clone. Its id, "" when there is no room.
+func _large(i: int) -> String:
+	var s := panel_of(i)
+	await _set_up(s)
+	var a := _stage.for_page()
+	a.state = s.duplicate(true)
+	for w: Dictionary in a.state.people:
+		w.erase("does")
+		var k: String = desk._base(w.key)
+		if Paint.extra.has(k) and not Paint.kept_clones().has(k) and Paint.keep_clone(desk._body(k), k, Paint.extra[k].name, Paint.extra[k].colors) == "":
+			return ""
+	var img := await _stage.picture()
+	return Comic.keep_panel(await _stage.wide_picture(), img, a)
