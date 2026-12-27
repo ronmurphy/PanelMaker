@@ -61,8 +61,8 @@ static func day(at: String) -> String:
 		["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"][d.month - 1], d.day]
 
 static func _line(l: String) -> Dictionary:
-	if l.strip_edges() == "" or (l.length() > 2000 and l.contains("\"k\":\"face\"")):
-		return {}
+	if l.strip_edges() == "" or (l.length() > 2000 and (l.contains("\"k\":\"face\"") or l.contains("\"k\":\"walls\""))):
+		return {}  # long, and nothing here uses them: a night on a big map has megabytes of walls
 	var j := JSON.new()  # a line cut short by a crash is no error
 	return j.data if j.parse(l) == OK and j.data is Dictionary else {}
 

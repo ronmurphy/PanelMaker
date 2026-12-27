@@ -16,7 +16,13 @@ const PLACES := {
 		lamps = [[-1.55, 1.6, -1.4, "ff8a3c", 1.3, 2.8], [1.55, 1.6, -1.4, "ff8a3c", 1.3, 2.8]]},
 	"Hills": {file = "hills", day = true, sky = "e9b04c", soft = ["d6e0ff", 0.36], sun = [-46, 32, "fff0d8", 0.66], back = [165, "ffffff", 0.16], lamps = []},
 	"Village": {file = "village", sky = "34498f", soft = ["b4c6ff", 0.40], sun = [-42, 30, "ffeeda", 0.50], back = [160, "a8c0ff", 0.30],
-		lamps = [[-1.9, 0.9, -2.2, "ffa850", 0.9, 1.8], [2.1, 0.9, -2.3, "ffa850", 0.9, 1.8], [0.62, 0.9, -0.55, "ffc070", 0.5, 1.3]]}}
+		lamps = [[-1.9, 0.9, -2.2, "ffa850", 0.9, 1.8], [2.1, 0.9, -2.3, "ffa850", 0.9, 1.8], [0.62, 0.9, -0.55, "ffc070", 0.5, 1.3]]},
+	"Dungeon": {file = "dungeon", sky = "15121f", soft = ["b4b8ea", 0.30], sun = [-44, 28, "e6dcff", 0.40], back = [160, "ffb070", 0.30],
+		lamps = [[0.14, 1.45, -1.55, "ff9a48", 1.7, 3.0], [-2.8, 1.45, -1.55, "ff9a48", 1.5, 2.8], [2.8, 1.45, -1.55, "ff9a48", 1.5, 2.8]]},
+	"Tavern": {file = "tavern", sky = "2a1c18", soft = ["ffdcb8", 0.36], sun = [-44, 28, "ffe8cc", 0.46], back = [160, "ffa860", 0.25],
+		lamps = [[-0.2, 0.42, -1.10, "ff8a3c", 1.7, 2.6], [-2.4, 1.0, -0.65, "ffb060", 1.0, 2.0], [2.5, 1.0, -0.5, "ffb060", 0.9, 1.9]]},
+	"Cave": {file = "cave", sky = "0e0d15", soft = ["9aa6d8", 0.32], sun = [-52, 26, "c4d0f4", 0.42], back = [165, "7c96e0", 0.24],
+		lamps = [[-1.05, 0.55, -1.08, "ff8a38", 2.2, 3.2]]}}
 const AS_MADE := "Original"  ## the place's own light
 ## The lights a panel can have instead of the place's own, in the same words. keep: how much of the place's own lamps stays.
 ## win: the colour of the windows: glass by day, a lamp behind it by night. people: a little light only the people get, so that
