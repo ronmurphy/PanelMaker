@@ -246,8 +246,8 @@ func wall(kind: String, long: float, high := HIGH, tint := Color.TRANSPARENT) ->
 				ball(p, rng.randf_range(0.04, 0.09), Color("5f7a4c").lightened(rng.randf() * 0.15), 0.6, 0.03)
 	foot = 0.0
 
-## A door in its frame, one square wide, its middle at x = 0. open: how far, in degrees.
-func door(kind: String, open := 0.0, beside := "stone") -> void:
+## A door in its frame, one square wide, its middle at x = 0. open: how far, in degrees. posts: which of the frame stand, 1 the left one, 2 the right one.
+func door(kind: String, open := 0.0, beside := "stone", posts := 3) -> void:
 	var keep := at
 	if kind == "secret":
 		at = keep * Transform3D(Basis(Vector3.UP, deg_to_rad(open)), Vector3(-0.5, 0, 0)) * Transform3D(Basis.IDENTITY, Vector3(0, 0, 0))
@@ -257,10 +257,12 @@ func door(kind: String, open := 0.0, beside := "stone") -> void:
 	var frame := IRON.darkened(0.15) if kind in ["iron", "grate"] else DARK
 	foot = 0.3
 	for x in [-0.45, 0.45]:
+		if not posts & (1 if x < 0 else 2):
+			continue
 		box(Vector3(x, 0.98, 0), Vector3(0.14, 1.96, 0.46), 0.04, frame, Vector3.ZERO, 0.014)
 	box(Vector3(0, 2.02, 0), Vector3(1.10, 0.20, 0.50), 0.05, frame.lightened(0.05), Vector3.ZERO, 0.014)
 	at = keep * Transform3D(Basis(Vector3.UP, deg_to_rad(open)), Vector3(-0.38, 0, 0))
-	var w := 0.76
+	var w := 0.76 if posts == 3 else 0.87  # a pair meets in the middle
 	var h := 1.90
 	match kind:
 		"oak", "rustic":

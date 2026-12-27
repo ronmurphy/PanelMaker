@@ -381,7 +381,7 @@ func show_tab(t: String) -> void:
 				_lights()
 			else:
 				_head("Pick a place")
-				_grid("place", Stage.PLACES.keys(), stage.place, set_place)
+				_grid("place", ([Stage.ROOM] if stage.room else []) + Stage.PLACES.keys(), stage.place, set_place)
 		"Add":
 			_here = _here and not stage.people.is_empty()
 			if not stage.people.is_empty():
@@ -739,7 +739,7 @@ func _lights() -> void:
 ## Until its picture is ready: the light's own sky.
 func _sky_card(n: String) -> Texture2D:
 	var i := Image.create(288, 208, false, Image.FORMAT_RGB8)
-	i.fill(Stage.sky_of(n, stage.place))
+	i.fill(stage.sky_of(n))
 	return ImageTexture.create_from_image(i)
 
 func _head(t: String) -> void:
@@ -766,7 +766,7 @@ func _grid(kind: String, names: Array, now: String, do: Callable) -> void:
 		var b := _button(n.capitalize() if kind == "pose" else _title(n) if kind == "who" else n, do.bind(n))
 		b.toggle_mode = true
 		b.set_pressed_no_signal(n == now)
-		b.icon = load("res://sets/%s.png" % Stage.PLACES[n].file) if kind == "place" else _face_of(n) if kind == "who" else _light_pics.get(n, _sky_card(n)) if kind == "light" else small.get(kind + ":" + n)
+		b.icon = stage.card_of(n) if kind == "place" else _face_of(n) if kind == "who" else _light_pics.get(n, _sky_card(n)) if kind == "light" else small.get(kind + ":" + n)
 		b.expand_icon = true
 		b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		b.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
@@ -1130,8 +1130,11 @@ func _over_head(p := _who()) -> void:
 # ---- what can be changed, and undone
 
 func state() -> Dictionary:
-	return {street = stage.place, light = stage.lit, view = stage.view.duplicate(), people = stage.people.map(func(p: Stage.Person) -> Dictionary:
+	var s := {street = stage.place, light = stage.lit, view = stage.view.duplicate(), people = stage.people.map(func(p: Stage.Person) -> Dictionary:
 		return {key = p.key, pose = p.pose, mood = p.mood, spot = p.spot, turn = p.turn, text = p.balloon.text, place = p.balloon.place})}
+	if stage.room:  # from a game night (tale.gd)
+		s.room = stage.room
+	return s
 
 func remember() -> void:
 	var s := state()
@@ -1188,7 +1191,7 @@ func _kept() -> Dictionary:
 	var s: Variant = f.get_var() if f else null
 	if not s is Dictionary or not s.has("view"):
 		return {}
-	if not Stage.PLACES.has(s.get("street", "")):
+	if not Stage.PLACES.has(s.get("street", "")) and not (s.get("street", "") == Stage.ROOM and s.get("room", {})):
 		s.street = "Archway"  # kept by an app that had only that one
 	if not s.has("light"):
 		s.light = Stage.AS_MADE  # kept by an app without lights
@@ -1237,8 +1240,7 @@ func undo() -> void:
 func _wear_state(s: Dictionary) -> void:
 	if stage.people.map(func(p: Stage.Person) -> String: return p.key) != s.people.map(func(p: Dictionary) -> String: return p.key):
 		await _cast(s.people.map(func(p: Dictionary) -> String: return p.key))
-	if stage.place != s.street:
-		stage.go(s.street)
+	stage.go_as(s)
 	if stage.lit != s.get("light", Stage.AS_MADE):  # a panel from before there were lights
 		stage.relight(s.get("light", Stage.AS_MADE))
 	stage.look(s.view)

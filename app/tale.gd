@@ -34,6 +34,7 @@ var at := 0  ## Slide: the moment under the knob
 var plays := {}  ## a name in the night -> who plays them: a hero's file name, "" for nobody
 var wants := {}  ## who has no model of their own here -> the character that fits, also when it isn't here yet: by name, else a hero's class or the kind of monster
 var places := {}  ## a map's number -> {place, light}
+var _rooms := {}  ## a moment's number -> the room it happened in (room.gd), {} when the night doesn't tell
 var working := false
 var view := Comic.new()
 var _night := {}
@@ -333,6 +334,7 @@ func open(n: Dictionary) -> void:
 	plays.clear()
 	wants.clear()
 	places.clear()
+	_rooms.clear()
 	_forget_drawings()
 	for i: int in Nights.best(all, 5):
 		ticked[i] = true
@@ -508,13 +510,30 @@ func _face(k: String) -> Texture2D:
 	var t: Texture2D = desk._face_of(_key_of(k))
 	return t if t else desk._face_of(_key_of(desk._body(k)))
 
-static func _first_place(m: Dictionary) -> Dictionary:
-	var n: String = m.map.name.to_lower()
+## The map itself when the night has its walls; the player can take one of the app's places instead.
+func _first_place(m: Dictionary) -> Dictionary:
+	if all.any(func(o: Dictionary) -> bool: return o.map.n == m.map.n and o.walls >= 0):
+		return {place = Stage.ROOM, light = Stage.AS_MADE}
+	return _ready_made(m)
+
+## One of the app's places, by the map's name.
+static func _ready_made(m: Dictionary) -> Dictionary:
+	var n: String = " %s " % m.map.name.to_lower()
 	var p := "Hills"
-	for w: Array in [["Village", ["village", "town", "inn", "tavern", "farm", "snow"]], ["Archway", ["street", "city", "castle", "gate", "cave", "dungeon", "crypt", "ruin", "temple", "sewer", "keep"]]]:
+	for w: Array in [["Village", ["village", "town", "farm", "snow"]], ["Archway", ["street", "city", "castle", "gate"]], ["Tavern", [" inn ", "tavern", "taproom"]],
+			["Dungeon", ["dungeon", "crypt", "tomb", "ruin", "temple", "sewer", "keep", "prison", "catacomb"]], ["Cave", ["cave", " mine"]]]:
 		if w[1].any(func(s: String) -> bool: return s in n):
 			p = w[0]
-	return {place = p, light = {day = "Daylight", dim = "Dim", dark = "Night time"}.get(m.light, Stage.AS_MADE)}
+	return {place = p, light = Stage.AS_MADE if p in ["Tavern", "Dungeon", "Cave"] else {day = "Daylight", dim = "Dim", dark = "Night time"}.get(m.light, Stage.AS_MADE)}
+
+## Where moment i happened, from its night. When nobody's place is known, it is where the moment nearest to it on that map was.
+func _room(i: int) -> Dictionary:
+	if not _rooms.has(i):
+		var m: Dictionary = all[i]
+		var near := range(all.size()).filter(func(k: int) -> bool: return all[k].map.n == m.map.n and Nights.where(all[k]))
+		near.sort_custom(func(a: int, b: int) -> bool: return absi(a - i) < absi(b - i))
+		_rooms[i] = Nights.room(_night.path, m, Nights.where(all[near[0]]), _night.get("maps", {})) if near else {}
+	return _rooms[i]
 
 func _cast_page() -> void:
 	_title.text = "Who and where"
@@ -526,14 +545,23 @@ func _cast_page() -> void:
 	_list.add_child(g)
 	_offer(true)
 	var maps := {}
-	for m: Dictionary in all:
+	var first := {}  # a map's number -> its first moment with a room
+	for k in all.size():
+		var m: Dictionary = all[k]
 		maps[m.map.n] = m.map.name if m.map.name != "" else "Where it happens"
+		if not first.has(m.map.n) and _room(k):
+			first[m.map.n] = k
 	for i: int in maps:
 		_line(maps[i])
 		var row := GridContainer.new()
 		row.columns = 4
+		if first.has(i):
+			row.add_child(_card(Stage.ROOM, ImageTexture.create_from_image(Room.picture(_room(first[i]))), places[i].place == Stage.ROOM, func() -> void:
+				places[i] = {place = Stage.ROOM, light = Stage.AS_MADE}
+				_forget_drawings()
+				show_step("cast")))
 		for p: String in Stage.PLACES:
-			row.add_child(_card(p, load("res://sets/%s.png" % Stage.PLACES[p].file), places[i].place == p, func() -> void:
+			row.add_child(_card(p, _stage.card_of(p), places[i].place == p, func() -> void:
 				places[i].place = p
 				_forget_drawings()
 				show_step("cast")))
@@ -1018,8 +1046,16 @@ func panel_of(i: int) -> Dictionary:
 	var n := cast.size()
 	var spots: Array = {0: [], 1: [Vector2(0, 0)], 2: [Vector2(-0.48, 0), Vector2(0.48, 0)], 3: [Vector2(-0.62, 0), Vector2(0.62, 0), Vector2(0, -0.35)],
 		4: [Vector2(-0.35, 0.15), Vector2(0.4, 0.15), Vector2(-0.95, -0.4), Vector2(0.95, -0.4)]}[n]
+	var w: Dictionary = places[m.map.n].duplicate()
+	var room := _room(i) if w.place == Stage.ROOM else {}
+	if w.place == Stage.ROOM and room.is_empty():  # nothing is known of this one
+		w.place = _ready_made(m).place
+		w.light = _ready_made(m).light if w.light == Stage.AS_MADE else w.light
 	var facing: bool = n > 1 and cast[0].does in ["attack", "shoot", "cast", "oops"]
-	if facing and cast[1].col < cast[0].col and n == 2:  # on the map the other one stood to the left
+	var left: bool = n > 1 and cast[1].col < cast[0].col
+	if room and n > 1 and cast[0].at != null and cast[1].at != null:
+		left = Room.across(room, cast[0].at, cast[1].at) < 0.0
+	if facing and left and n == 2:  # on the map the other one stood to the left
 		spots = [spots[1], spots[0]]
 	elif facing and n > 2:  # the one who does it against all the others
 		spots = [Vector2(-0.8, 0.1), Vector2(0.25, 0.1), Vector2(0.95, 0.0), Vector2(0.6, -0.55)].slice(0, n)
@@ -1030,8 +1066,9 @@ func panel_of(i: int) -> Dictionary:
 		var spot: Vector2 = spots[k]
 		people.append({key = key, does = c.does, pose = "", mood = "", spot = spot, text = "", place = Vector2(clampf(0.5 + spot.x * 0.35, 0.24, 0.76), 0.13),
 			turn = (48.0 if spot.x < (spots[1] if k == 0 else spots[0]).x else -48.0) if facing else -spot.x * 26.0})
-	var w: Dictionary = places[m.map.n]
 	_states[i] = {street = w.place, light = w.light, view = {}, people = people}
+	if room:
+		_states[i].room = room
 	return _states[i]
 
 ## The panel on this page's own stage. Bodies stay for the next moment; the one not needed longest goes first.
@@ -1068,8 +1105,7 @@ func _set_up(s: Dictionary) -> void:
 		o.hero.visible = o in now
 		o.balloon.visible = o in now
 	_stage.people = now
-	if _stage.place != s.street:
-		_stage.go(s.street)
+	_stage.go_as(s)
 	if _stage.lit != s.light:
 		_stage.relight(s.light)
 	for w: Dictionary in s.people:

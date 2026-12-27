@@ -23,6 +23,7 @@ const PLACES := {
 		lamps = [[-0.2, 0.42, -1.10, "ff8a3c", 1.7, 2.6], [-2.4, 1.0, -0.65, "ffb060", 1.0, 2.0], [2.5, 1.0, -0.5, "ffb060", 0.9, 1.9]]},
 	"Cave": {file = "cave", sky = "0e0d15", soft = ["9aa6d8", 0.32], sun = [-52, 26, "c4d0f4", 0.42], back = [165, "7c96e0", 0.24],
 		lamps = [[-1.05, 0.55, -1.08, "ff8a38", 2.2, 3.2]]}}
+const ROOM := "Game map"  ## a place too, but one of its own for every panel: the room of a night (room.gd), kept in `room`
 const AS_MADE := "Original"  ## the place's own light
 ## The lights a panel can have instead of the place's own, in the same words. keep: how much of the place's own lamps stays.
 ## win: the colour of the windows: glass by day, a lamp behind it by night. people: a little light only the people get, so that
@@ -71,7 +72,8 @@ var balloon: Balloon:
 var _none := Balloon.new()
 var over := Control.new()  ## over the scene and under its balloons: a frame's shape (main.gd); never in the saved picture
 var _ring := Control.new()  ## under the chosen one's feet; never in the saved picture
-var place := "Archway"  ## one of PLACES
+var place := "Archway"  ## one of PLACES, or ROOM
+var room := {}  ## what Room.of() gave: it stays while another place is tried, so that one can come back
 var lit := AS_MADE  ## or one of LIGHTS; it stays when the place changes
 var _ground: Node3D  ## the set
 var _lights: Node3D  ## and its light
@@ -119,12 +121,11 @@ func go(to: String) -> void:
 	if _ground:
 		vp.remove_child(_ground)
 		_ground.queue_free()
-	place = to
+	place = to if PLACES.has(to) or room else "Dungeon"
 	_flat.clear()
-	var p: Dictionary = PLACES[to]
 	_ground = Node3D.new()
 	vp.add_child(_ground)
-	var built: Node3D = (load("res://sets/%s.glb" % p.file) as PackedScene).instantiate()
+	var built: Node3D = Room.build(room) if place == ROOM else (load("res://sets/%s.glb" % PLACES[place].file) as PackedScene).instantiate()
 	_ground.add_child(built)
 	for m: MeshInstance3D in built.find_children("*", "MeshInstance3D", true, false):
 		var mat := m.mesh.surface_get_material(0) as BaseMaterial3D
@@ -138,6 +139,18 @@ func go(to: String) -> void:
 			mat.diffuse_mode = BaseMaterial3D.DIFFUSE_LAMBERT_WRAP
 			mat.metallic_specular = 0.25
 	relight(lit)
+
+## The place of a kept panel: with it comes the room of its game night, if it has one.
+func go_as(s: Dictionary) -> void:
+	var its: Dictionary = s.get("room", {})
+	var same: bool = place == s.street and (place != ROOM or its == room)
+	room = its
+	if not same:
+		go(s.street)
+
+## What is under a place on its card.
+func card_of(at: String) -> Texture2D:
+	return load("res://sets/%s.png" % PLACES[at].file) if PLACES.has(at) else ImageTexture.create_from_image(Room.picture(room))
 
 ## What shines is one mesh. Its windows and the far hills get a surface (and a flat colour) of their own, for the light to change;
 ## flames, bulbs and snow stay as they are.
@@ -184,6 +197,10 @@ static func _far_in(c: Color, from: Dictionary, to: Dictionary) -> Color:
 	var b := c.srgb_to_linear()
 	return Color(minf(b.r * k.x, 1), minf(b.g * k.y, 1), minf(b.b * k.z, 1)).linear_to_srgb().lerp(Color(to.sky), 0.35)
 
+## The light and the lamps a place has of its own, in the words of PLACES.
+static func own_of(at: String, room_: Dictionary) -> Dictionary:
+	return PLACES[at] if PLACES.has(at) else Room.light_of(room_) if room_ else PLACES.Dungeon
+
 func relight(to: String) -> void:
 	stop_trying()
 	lit = to if LIGHTS.has(to) else AS_MADE
@@ -196,7 +213,7 @@ func _shine(name_: String) -> void:
 		_lights.queue_free()
 	_lights = Node3D.new()
 	vp.add_child(_lights)
-	var p: Dictionary = PLACES[place]
+	var p := own_of(place, room)
 	var l: Dictionary = LIGHTS.get(name_, p)
 	light(_lights, Color(l.sky), l.soft, l.sun, l.back)
 	for a: Array in p.lamps:
@@ -232,8 +249,8 @@ func _lamp(a: Array, keep: float) -> void:
 	o.omni_range = a[5]
 	_lights.add_child(o)
 
-static func sky_of(name_: String, at: String) -> Color:
-	return Color(LIGHTS.get(name_, PLACES[at]).sky)
+func sky_of(name_: String) -> Color:
+	return Color(LIGHTS.get(name_, own_of(place, room)).sky)
 
 ## This very scene, small, in each of these lights; got(name, picture) as each one is ready. The panel itself waits meanwhile.
 func try_lights(names: Array, got: Callable) -> void:

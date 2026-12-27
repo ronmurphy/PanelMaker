@@ -8,7 +8,7 @@ const STILL := 3600.0  ## a night without an end that was written to this lately
 const MANY := 60  ## moments on the slider, at most
 const PARTY := 4  ## people in a picture of everybody
 
-## The nights in a folder, newest first, and how many are still being played: {nights = [{path, table, day, at}], playing}.
+## The nights in a folder, newest first, and how many are still being played: {nights = [{path, table, day, at, maps}], playing}.
 static func in_folder(folder: String) -> Variant:
 	var inside: Variant = Import._inside(folder)
 	if inside == null:
@@ -25,6 +25,10 @@ static func in_folder(folder: String) -> Variant:
 		if stamp > 1e11:
 			stamp /= 1000.0  # Android counts in milliseconds
 		a.path = f.path
+		a.maps = {}  # its maps' pictures lie beside it; on Android only the list knows their address
+		for o: Dictionary in inside:
+			if not o.folder and str(o.name).begins_with(str(f.name).trim_suffix(".jsonl") + ".map-"):
+				a.maps[o.name] = o.path
 		if not a.ended and Time.get_unix_time_from_system() - stamp < STILL:
 			open.append(a)
 		else:
@@ -61,8 +65,10 @@ static func day(at: String) -> String:
 		["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"][d.month - 1], d.day]
 
 static func _line(l: String) -> Dictionary:
-	if l.strip_edges() == "" or (l.length() > 2000 and (l.contains("\"k\":\"face\"") or l.contains("\"k\":\"walls\""))):
-		return {}  # long, and nothing here uses them: a night on a big map has megabytes of walls
+	if l.strip_edges() == "" or (l.length() > 2000 and l.contains("\"k\":\"face\"")):
+		return {}
+	if l.length() > 2000 and l.contains("\"k\":\"walls\""):
+		return {k = "walls"}  # a night on a big map has megabytes of them: read() keeps where they are, room() reads the one it needs
 	var j := JSON.new()  # a line cut short by a crash is no error
 	return j.data if j.parse(l) == OK and j.data is Dictionary else {}
 
@@ -70,8 +76,11 @@ static func read(path: String) -> Array:
 	var out := []
 	var f := FileAccess.open(path, FileAccess.READ)
 	while f != null and not f.eof_reached():
+		var at := f.get_position()
 		var e := _line(f.get_line())
-		if not e.is_empty() and e.get("k") != "face":
+		if e.get("k") == "walls":
+			out.append({k = "walls", at = at})
+		elif not e.is_empty() and e.get("k") != "face":
 			out.append(e)
 	return out
 
@@ -154,15 +163,19 @@ static func look_of(kin: String, cls: Array) -> String:
 	return "Tinkerer" if out == "Artificer" else out
 
 ## Every moment that can be a picture, in the order it happened:
-## {t, time, title, sub, sign ("heart", "crit", "down", "up", ""), score, map, light, cast = [{name, hero, art, type, does, col}]}
+## {t, time, title, sub, sign ("heart", "crit", "down", "up", ""), score, map = {n, name, file, grid}, light, cast = [{name, hero, art, type, does, col, at}],
+##  walls = where in the file the walls are as they were then, or -1, tokens = who stood where}
 static func moments(events: Array) -> Array:
 	var out := []
 	var lines := {}  # a History line's id -> its moment; a line that comes again was changed
 	var hearts := {}  # a heart's id -> it
 	var tokens := {}
 	var party := []
-	var map := {n = 0, name = ""}
+	var map := {n = 0, name = "", file = "", grid = {}}
 	var light := ""
+	var walls := -1
+	var first := {}  # who stood where when a map came up
+	var since := 0.0
 	var fighting := false
 	var round_ := 0
 	var fx := {}  # the last effect on the table: the dice of the hit that follows are on it
@@ -177,14 +190,23 @@ static func moments(events: Array) -> Array:
 			"players":
 				party = _list(e.get("list")).map(func(n: Variant) -> String: return str(n)).filter(func(n: String) -> bool: return not n.ends_with(" (DM)"))
 			"map":
-				map = {n = int(_num(e.get("n"))), name = str(e.get("name", ""))}
+				map = {n = int(_num(e.get("n"))), name = str(e.get("name", "")), file = str(e.get("file", "")).get_file(), grid = _dict(e.get("grid"))}
 				tokens = {}
+				walls = -1
+				first = {}
+				since = t
 				out.append(_scene(t, "walk", map.name if map.name != "" else "On the way", "A new place" if out else "The night begins", 5.0 if out else 8.0, party, {}, map, light))
+				out.back().tokens = first
 			"light":
 				light = str(e.get("w", ""))
 				for m: Dictionary in out:
 					if m.map.n == map.n and (m.light == "" or m.t >= t - 5.0):  # a new map's light comes just after it
 						m.light = light
+			"walls":
+				walls = int(e.at)
+				for m: Dictionary in out + lines.values() + hearts.values():
+					if m.map.n == map.n and m.get("walls", -1) < 0:  # they come just after the map
+						m.walls = walls
 			"tok":
 				var tk := _dict(e.get("tk")).duplicate()
 				if e.has("type"):
@@ -192,9 +214,12 @@ static func moments(events: Array) -> Array:
 				elif tokens.has(str(tk.get("id"))):
 					tk.type = tokens[str(tk.get("id"))].get("type", "")
 				tokens[str(tk.get("id"))] = tk
+				if t - since < 5.0:
+					first[str(tk.get("id"))] = tk.duplicate()
 			"move":
 				if tokens.has(str(e.get("id"))):
 					tokens[str(e.id)].c = e.get("c")
+					tokens[str(e.id)].r = e.get("r")
 			"gone":
 				tokens.erase(str(e.get("id")))
 			"fight":
@@ -202,8 +227,10 @@ static func moments(events: Array) -> Array:
 				round_ = int(_num(_dict(e.get("f")).get("round")))
 				if now and not fighting:
 					out.append(_scene(t, "threat", "The fight begins", "", 4.0, party, tokens, map, light))
+					out.back().merge({walls = walls, tokens = tokens.duplicate(true)}, true)
 				elif fighting and not now:
 					out.append(_scene(t, "cheer", "The fight is over", "They made it!", 5.0, party, {}, map, light))
+					out.back().merge({walls = walls, tokens = tokens.duplicate(true)}, true)
 				fighting = now
 			"log":
 				var l := _dict(e.get("e"))
@@ -212,7 +239,7 @@ static func moments(events: Array) -> Array:
 					fx = l.merged({"seen": t})
 				elif l.get("k") == "mark":
 					if not hearts.has(id):
-						hearts[id] = {t = t, map = map, light = light, party = party.duplicate()}
+						hearts[id] = {t = t, map = map, light = light, walls = walls, tokens = tokens.duplicate(true), party = party.duplicate()}
 					hearts[id].merge(l, true)
 				elif lines.has(id):
 					lines[id].line.merge(l, true)
@@ -220,7 +247,7 @@ static func moments(events: Array) -> Array:
 					var with := fx if l.get("k") == "hit" and not fx.is_empty() and t - fx.seen < 60.0 and str(fx.get("to_id", "")) == str(l.get("to_id", fx.get("to_id", ""))) else {}
 					if not with.is_empty():
 						fx = {}
-					lines[id] = {t = t, fx = with, line = l.duplicate(true), map = map, light = light, round = round_, tokens = tokens.duplicate(true), party = party.duplicate()}
+					lines[id] = {t = t, fx = with, line = l.duplicate(true), map = map, light = light, walls = walls, round = round_, tokens = tokens.duplicate(true), party = party.duplicate()}
 	for id: String in lines:
 		var m := _of_line(lines[id])
 		lines[id].moment = m
@@ -234,7 +261,7 @@ static func moments(events: Array) -> Array:
 		var of := str(h.get("of", ""))
 		var m: Dictionary = lines[of].moment if lines.has(of) else {}
 		if m.is_empty():  # a joke has no dice: whoever put the heart there tells it
-			m = {t = maxf(0.0, h.t - _num(h.get("late"))), title = "%s liked this" % str(h.get("by", "Somebody")), sub = "", sign = "heart", score = 0.0, map = h.map, light = h.light,
+			m = {t = maxf(0.0, h.t - _num(h.get("late"))), title = "%s liked this" % str(h.get("by", "Somebody")), sub = "", sign = "heart", score = 0.0, map = h.map, light = h.light, walls = h.walls, tokens = h.tokens,
 				cast = _party([str(h.get("by", ""))] + h.party.filter(func(n: String) -> bool: return n != str(h.get("by", ""))), "talk").slice(0, 2)}
 			out.append(m)
 		m.score += 10.0
@@ -277,7 +304,7 @@ static func _names(m: Dictionary) -> Array:
 	return n
 
 static func _party(names: Array, does: String) -> Array:
-	return names.filter(func(n: String) -> bool: return n != "").slice(0, PARTY).map(func(n: String) -> Dictionary: return {name = n, hero = true, art = "", type = "", does = does, col = 0.0})
+	return names.filter(func(n: String) -> bool: return n != "").slice(0, PARTY).map(func(n: String) -> Dictionary: return {name = n, hero = true, art = "", type = "", does = does, col = 0.0, at = null})
 
 static func _scene(t: float, does: String, title: String, sub: String, score: float, party: Array, tokens: Dictionary, map: Dictionary, light: String) -> Dictionary:
 	var cast := []
@@ -290,10 +317,55 @@ static func _scene(t: float, does: String, title: String, sub: String, score: fl
 		title = "%s!" % short(cast[0].name) if cast.size() == 1 else title
 	if cast.is_empty():
 		cast = _party(party, "guard" if does == "threat" else does)
-	return {t = t, title = title, sub = sub, sign = "", score = score, map = map, light = light, cast = cast}
+	return {t = t, title = title, sub = sub, sign = "", score = score, map = map, light = light, cast = cast, walls = -1, tokens = {}}
 
 static func _who(n: String, tk: Dictionary, party: Array, does: String) -> Dictionary:
-	return {name = n, hero = n in party or str(tk.get("owner", "")) != "", art = str(tk.get("art", "")), type = str(tk.get("type", "")), does = does, col = _num(tk.get("c"))}
+	return {name = n, hero = n in party or str(tk.get("owner", "")) != "", art = str(tk.get("art", "")), type = str(tk.get("type", "")), does = does, col = _num(tk.get("c")), at = _square(tk)}
+
+## The middle of where a token stands, in squares; null when nobody knows.
+static func _square(tk: Dictionary) -> Variant:
+	if not (tk.get("c") is float or tk.get("c") is int) or not (tk.get("r") is float or tk.get("r") is int):
+		return null
+	return Vector2(tk.c, tk.r) + Vector2.ONE * clampf(_num(tk.get("size", 1)), 0.5, 4.0) * 0.5
+
+## Where the people of a moment stood, the one who acts first: the middles of their squares.
+static func where(m: Dictionary) -> Array:
+	var people := []
+	for c: Dictionary in m.cast:
+		if c.at != null:
+			people.append(c.at)
+	if people.is_empty():  # everybody, at a new place or after a fight: where the heroes stand
+		var names: Array = m.cast.map(func(c: Dictionary) -> String: return c.name)
+		for tk: Dictionary in m.tokens.values():
+			if str(tk.get("name", "")) in names and _square(tk) != null:
+				people.append(_square(tk))
+	return people
+
+static var _soft := {}  ## the last maps' soft colours: a picture's path -> Image or null
+
+## The room a moment happened in (room.gd) around these people, {} when the night doesn't tell: no walls and no picture of the map.
+## maps: in_folder()'s. Only reading, here too.
+static func room(path: String, m: Dictionary, people: Array, maps := {}) -> Dictionary:
+	var line := {}
+	var f := FileAccess.open(path, FileAccess.READ) if m.walls >= 0 else null
+	if f:
+		f.seek(m.walls)
+		var j := JSON.new()
+		if j.parse(f.get_line()) == OK and j.data is Dictionary and j.data.get("k") == "walls":
+			line = j.data
+	var pic: String = maps.get(m.map.file, "" if path.begins_with("content://") else path.get_base_dir().path_join(m.map.file)) if m.map.file != "" else ""
+	if not _soft.has(pic):
+		while _soft.size() > 5:
+			_soft.erase(_soft.keys()[0])
+		_soft[pic] = Room.map_of(_picture(pic), m.map.grid)
+	return Room.of(line, _soft[pic], str(m.light) if m.light != "" else str(line.get("light", "day")), people)
+
+static func _picture(path: String) -> Image:
+	var b := FileAccess.get_file_as_bytes(path) if path != "" else PackedByteArray()
+	var im := Image.new()
+	if b.size() < 12 or (im.load_png_from_buffer(b) if b[0] == 0x89 else im.load_webp_from_buffer(b) if b[0] == 0x52 else im.load_jpg_from_buffer(b)) != OK:
+		return null
+	return im
 
 ## "Nib" of "Nib (Goblin)".
 static func short(n: String) -> String:
@@ -330,7 +402,7 @@ static func _of_line(was: Dictionary) -> Dictionary:
 		for s in ["bow", "sling", "dart", "shot"]:
 			if s in with.to_lower():
 				does = "shoot"
-	var m := {t = was.t, title = "", sub = with, sign = "", score = 1.0, map = was.map, light = was.light, cast = []}
+	var m := {t = was.t, title = "", sub = with, sign = "", score = 1.0, map = was.map, light = was.light, walls = was.walls, tokens = was.tokens, cast = []}
 	match str(l.get("k", "")):
 		"hit":
 			if b == "":
