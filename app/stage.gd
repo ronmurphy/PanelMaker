@@ -3,7 +3,7 @@ extends TextureRect
 ## The panel: the place, the people with their balloons, and the camera, drawn into a picture of its own size.
 ## What is seen here is what gets saved. It draws only when something changes.
 
-signal tapped(what: String, other: bool)  ## "hero" or "words"
+signal tapped(what: String, other: bool)  ## "hero", "words" or "thing"
 signal grabbed  ## a finger starts to change something (time to remember the state before)
 signal pinched_or_dragged  ## the camera or the balloon moved
 
@@ -63,8 +63,15 @@ class Person extends RefCounted:
 
 const MOST := 6
 const SPOTS := Rect2(-1.15, -0.8, 2.3, 1.4)  ## where one can stand
+const MOST_THINGS := 10
+const FAR_OFF := 4.8  ## the camera goes no further back
+const FLOOR := Rect2(-1.45, -1.0, 2.9, 1.7)  ## where an object can stand: all the map shows
+const FIRES := 3  ## so many campfires give light: a phone lights a floor with 8 lamps at most
 var people: Array[Person] = []
 var chosen := 0
+var things: Array[Thing] = []
+var _fire := 0.3  ## how strong a campfire shines: weak by day, else faces turn yellow
+var held := -1  ## the object the Move page is about; -1: it is about the chosen one
 var hero: Hero:  ## the chosen one's
 	get: return people[chosen].hero if chosen < people.size() else null
 var balloon: Balloon:
@@ -104,6 +111,7 @@ func _ready() -> void:
 	vp.add_child(over)  # before any balloon: they lie on top of it
 	go(place)
 	cam.fov = 28
+	cam.cull_mask &= ~Thing.MAP_ONLY
 	vp.add_child(cam)
 	add_child(_none)
 	_none.visible = false
@@ -147,6 +155,7 @@ func go_as(s: Dictionary) -> void:
 	room = its
 	if not same:
 		go(s.street)
+	put(s.get("things", []))
 
 ## What is under a place on its card.
 func card_of(at: String) -> Texture2D:
@@ -216,6 +225,10 @@ func _shine(name_: String) -> void:
 	var p := own_of(place, room)
 	var l: Dictionary = LIGHTS.get(name_, p)
 	light(_lights, Color(l.sky), l.soft, l.sun, l.back)
+	_fire = clampf(2.2 - 1.9 * (l.soft[1] + l.sun[3]), 0.3, 1.3)
+	for t in things:
+		if t.lamp:
+			t.lamp.light_energy = _fire
 	for a: Array in p.lamps:
 		_lamp(a, l.get("keep", 1.0))
 	if l != p:
@@ -269,6 +282,7 @@ func try_lights(names: Array, got: Callable) -> void:
 	var c := Camera3D.new()
 	v.add_child(c)
 	c.global_transform = cam.global_transform
+	c.cull_mask = cam.cull_mask
 	c.fov = rad_to_deg(2 * atan(tan(deg_to_rad(cam.fov * 0.5)) * maxf(1.0, size.x / size.y / (288.0 / 208.0))))  # nobody at the panel's sides is cut off
 	for n: String in names:
 		_shine(n)
@@ -356,6 +370,71 @@ func stand(p: Person, spot: Vector2, turn: float) -> void:
 	p.hero.rotation_degrees.y = p.turn
 	redraw()
 
+## Exactly these objects ({kind, spot, turn}, as a panel keeps them); one that is here already stays.
+func put(list: Array) -> void:
+	var before := things.duplicate()
+	things.clear()
+	for w: Variant in list:
+		if not w is Dictionary or not w.get("kind", "") in Thing.KINDS or things.size() >= MOST_THINGS:
+			continue
+		var same := before.filter(func(t: Thing) -> bool: return t.kind == w.kind)
+		var t: Thing = same[0] if same else Thing.new(w.kind)
+		before.erase(t)
+		if not t.node.get_parent():
+			vp.add_child(t.node)
+		things.append(t)
+		stand_thing(t, w.get("spot", Vector2.ZERO), w.get("turn", 0.0))
+	for t: Thing in before:
+		t.node.queue_free()
+	var fires := things.filter(func(t: Thing) -> bool: return t.lamp != null)
+	for i in fires.size():
+		fires[i].lamp.visible = i < FIRES
+		fires[i].lamp.light_energy = _fire
+	if held >= things.size():
+		held = -1
+	redraw()
+
+func stand_thing(t: Thing, spot: Vector2, turn: float) -> void:
+	t.stand(spot.clamp(FLOOR.position, FLOOR.end), turn)
+	redraw()
+
+## A free spot for a new object: small ones in front, but not before anybody, big ones behind the people.
+func room_for(kind: String) -> Vector2:
+	var t := Thing.new(kind)
+	var half := t.ground().size.length() * 0.35
+	var spots := [Vector2(0.04, 0.34), Vector2(-0.5, 0.38), Vector2(0.5, 0.38), Vector2(-0.95, 0.28), Vector2(0.95, 0.28), Vector2(0, -0.62), Vector2(-1.1, -0.5), Vector2(1.1, -0.5)]
+	if kind in Thing.BIG:
+		spots = [Vector2(-0.85, -0.85), Vector2(0.85, -0.85), Vector2(0, -0.95), Vector2(-1.35, -0.5), Vector2(1.35, -0.5), Vector2(0.05, 0.42)]
+	var best := -INF
+	var got: Vector2 = spots[0]
+	for s: Vector2 in spots:
+		t.spot = s
+		var free := 1.0
+		for p in people:
+			free = minf(free, t.away(p.spot) - 0.12)
+			if s.y > p.spot.y and absf(s.x - p.spot.x) < (0.25 if kind in Thing.LOW else t.ground().size.x * 0.5) + 0.1:
+				free -= 0.5
+		for o in things:
+			free = minf(free, o.away(s) - half)
+		if not kind in Thing.BIG and absf(s.x) + t.ground().size.x * 0.5 > (FAR_OFF - s.y) * tan(deg_to_rad(cam.fov * 0.5)) * vp.size.x / vp.size.y:
+			free -= 0.4  # an upright picture doesn't reach that far
+		if free > best + 0.001:
+			best = free
+			got = s
+		if free >= 0.0:
+			break
+	t.node.free()
+	return got
+
+## The camera steps back until this object is in the picture: a small one whole, of a big one the middle.
+func show_thing(t: Thing) -> void:
+	var pts := [t.spot] if t.kind in Thing.BIG else Array(t.rim())
+	while view.far < FAR_OFF - 0.01 and not pts.all(func(s: Vector2) -> bool:
+			return Rect2(0.01, 0.01, 0.98, 0.98).has_point(cam.unproject_position(Vector3(s.x, 0, s.y)) / Vector2(vp.size))):
+		var v := view.duplicate()
+		v.far += 0.1
+		look(v)
+
 ## The camera steps back until everyone fits.
 func everyone() -> void:
 	if people.is_empty():
@@ -373,6 +452,14 @@ func everyone() -> void:
 	look({side = 6.0, up = 6.0, far = maxf(4.1 if cat else 3.7, (b - a + 1.15) / wide / (2 * tan(deg_to_rad(cam.fov * 0.5))) + 0.2), at = Vector3((a + b) * 0.5, 0.72 if cat else 0.80, 0)})
 
 func _draw_ring() -> void:
+	if held >= 0 and held < things.size():
+		var line := PackedVector2Array()
+		for s in things[held].rim():
+			if cam.is_position_behind(Vector3(s.x, 0.01, s.y)):
+				return
+			line.append(cam.unproject_position(Vector3(s.x, 0.01, s.y)) * size / Vector2(vp.size))
+		_ring.draw_polyline(line, Color("f2b544"), 2.5, true)
+		return
 	if people.size() < 2 or chosen >= people.size():
 		return
 	var pts := PackedVector2Array()
@@ -390,7 +477,7 @@ static func front() -> Dictionary:
 ## The camera stays on the open side of the street: there is nothing built behind it.
 func look(v: Dictionary) -> void:
 	var at: Vector3 = v.at
-	view = {side = clampf(v.side, -34, 34), up = clampf(v.up, -4, 38), far = clampf(v.far, 1.1, 4.8),
+	view = {side = clampf(v.side, -34, 34), up = clampf(v.up, -4, 38), far = clampf(v.far, 1.1, FAR_OFF),
 		at = at.clamp(Vector3(-0.9, 0.2, -0.6), Vector3(0.9, 1.5, 0.3))}
 	var a := deg_to_rad(view.side)
 	var b := deg_to_rad(view.up)
@@ -427,6 +514,11 @@ func for_page() -> Dictionary:
 		var r := hero_rect(i)
 		r = Rect2(r.position / size.y - half, r.size / size.y)
 		everyone_ = r if i == 0 else everyone_.merge(r)
+	if people.is_empty():  # then the page looks after the objects
+		for t in things:
+			for k in 8:
+				var at := cam.unproject_position(t.node.transform * t.box.get_endpoint(k)) / vp.size.y - half
+				everyone_ = Rect2(at, Vector2.ZERO) if everyone_ == Rect2() else everyone_.expand(at)
 	var words := []
 	for p in people:
 		if p.balloon.text != "":
@@ -482,7 +574,15 @@ func _at(p: Vector2) -> String:
 		if hero_rect(i).has_point(p) and d < near:
 			near = d
 			_hit_who = i
-	return "hero" if near < INF else ""
+	var hit := "hero" if near < INF else ""
+	var q := p * Vector2(vp.size) / size
+	for i in things.size():
+		var d := things[i].hit(cam.project_ray_origin(q), cam.project_ray_normal(q))
+		if d < near:
+			near = d
+			_hit_who = i
+			hit = "thing"
+	return hit
 
 # On a touch screen the fingers come as touches; the mouse Android makes up from them is left out.
 func _gui_input(e: InputEvent) -> void:
@@ -521,8 +621,10 @@ func _finger(i: int, p: Vector2, down: bool) -> void:
 	else:
 		_fingers.erase(i)
 		if _mode == "maybe" and _hit != "":
-			var other := _hit_who != chosen
-			chosen = _hit_who
+			var other := _hit == "thing" or _hit_who != chosen
+			held = _hit_who if _hit == "thing" else -1
+			if _hit != "thing":
+				chosen = _hit_who
 			redraw()
 			tapped.emit(_hit, other)
 		if _fingers.is_empty():

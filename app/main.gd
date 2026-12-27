@@ -42,7 +42,7 @@ var _back: Array[Dictionary] = []
 var _lights_open := false  ## on the page Place: the lights to pick from, instead of the places
 var _light_pics := {}  ## the scene as it is now, small, in every light
 var _light_of := {}  ## the scene those pictures show
-var _here := false  ## on the page Add: who is in the scene, instead of who can come in
+var _adding := "Characters"  ## on the page Add: "Characters", "Objects", or "Here" for what is in the scene
 var _clones := ""  ## on the page Add: whose clones are shown, instead of everybody
 var _clone: CloneMaker
 var _clone_shut := -1000
@@ -351,10 +351,14 @@ func tell(t: String, seconds := 3.5) -> void:
 func show_tab(t: String) -> void:
 	if t != tab:
 		_tray.scroll_vertical = 0  # the same page again (something was picked) stays where it was
-		_here = false
+		if _adding == "Here":
+			_adding = "Characters"
 		_lights_open = false
 		_clones = ""
 	tab = t
+	if (t != "Move" or making != "Panel") and stage.held >= 0:  # an object is only spoken of there
+		stage.held = -1
+		stage.redraw()
 	for n: String in _tabs:
 		(_tabs[n] as Button).set_pressed_no_signal(n == t)
 	for c in _list.get_children():
@@ -369,7 +373,7 @@ func show_tab(t: String) -> void:
 	else:
 		_faces()
 	var nobody := stage.people.is_empty() and (not _known().is_empty() or web.here())
-	if nobody and making == "Panel" and t in ["Pose", "Face", "Words", "Move"]:
+	if nobody and making == "Panel" and (t in ["Pose", "Face", "Words"] or t == "Move" and stage.things.is_empty()):
 		_head("Nobody is in this scene")
 		_list.add_child(_button("Add someone", show_tab.bind("Add")))
 		_note("Or save it as it is: a picture of the place alone.")
@@ -383,35 +387,43 @@ func show_tab(t: String) -> void:
 				_head("Pick a place")
 				_grid("place", ([Stage.ROOM] if stage.room else []) + Stage.PLACES.keys(), stage.place, set_place)
 		"Add":
-			_here = _here and not stage.people.is_empty()
-			if not stage.people.is_empty():
-				var halves := GridContainer.new()
-				for h: bool in [false, true]:
-					var b := _button("In this scene (%d)" % stage.people.size() if h else "Bring in", func() -> void: _here = h; show_tab.call_deferred("Add"))
+			var many := stage.people.size() + stage.things.size()
+			if _adding == "Here" and many == 0:
+				_adding = "Characters"
+			if many > 0 or not _known().is_empty():
+				var parts := GridContainer.new()
+				parts.name = "Parts"
+				for h: String in ["Characters", "Objects"] + (["Here"] if many > 0 else []):
+					var b := _button("In scene (%d)" % many if h == "Here" else h, func() -> void: _adding = h; show_tab.call_deferred("Add"))
 					b.toggle_mode = true
-					b.set_pressed_no_signal(h == _here)
+					b.set_pressed_no_signal(h == _adding)
 					b.clip_text = true
-					halves.add_child(b)
-				_list.add_child(halves)
-			if _here:
-				_everyone_here()
+					parts.add_child(b)
+				_list.add_child(parts)
 			else:
-				_bring_in()
+				_adding = "Characters"  # the first start: somebody first
+			match _adding:
+				"Here": _everyone_here()
+				"Objects": _objects()
+				_: _bring_in()
 		"Move":
 			_map = StageMap.new()
 			_map.stage = stage
 			_map.portrait = func(p: Stage.Person) -> Texture2D: return pics.get(p.key, {}).get("face:Calm")
 			_map.grabbed.connect(remember)
 			_map.changed.connect(_faces)
+			if stage.people.is_empty() and stage.held < 0:
+				stage.held = 0
+				stage.redraw()
 			_list.add_child(_map)
 			var g := GridContainer.new()
 			g.name = "Grid"
-			for b: Button in [_button("Turn left", turn.bind(-30.0)), _button("Turn right", turn.bind(30.0)), _button("Take out", take_out)]:
+			for b: Button in [_button("Turn left", turn.bind(-30.0)), _button("Turn right", turn.bind(30.0)), _button("Take out", _out_with_it)]:
 				b.size_flags_horizontal = SIZE_EXPAND_FILL
 				b.clip_text = true
 				g.add_child(b)
 			_list.add_child(g)
-			_note("From above. Drag a face to move them, or its arrow to turn them. The light part is what the camera sees.")
+			_note("From above. Drag a face%s to move it, or its arrow to turn it. The light part is what the camera sees." % (" or an object" if stage.things else ""))
 		"Pose":
 			_styles()
 			_head("Pick a pose")
@@ -507,6 +519,56 @@ func _get_all() -> Button:
 	var b := _button("Get all (%s)" % Web.mb(all.reduce(func(sum: float, p: Dictionary) -> float: return sum + p.size, 0.0)), web.want_all, true)
 	b.name = "All"
 	return b
+
+## The objects of clay: a tap puts one into the scene, and the map opens to move it.
+func _objects() -> void:
+	var full := stage.things.size() >= Stage.MOST_THINGS
+	if full:
+		_note("The scene is full: %d objects are the most. Take one out first." % Stage.MOST_THINGS)
+	_grid("thing", Thing.KINDS, "", add_thing)
+	if full:
+		for b: Button in _list.get_node("Grid").get_children():
+			b.disabled = true
+			b.modulate.a = 0.45
+
+func add_thing(kind: String) -> void:
+	if _busy or stage.things.size() >= Stage.MOST_THINGS:
+		return
+	remember()
+	var spot := stage.room_for(kind)
+	stage.put(stage.things.map(func(t: Thing) -> Dictionary: return t.state()) + [{kind = kind, spot = spot, turn = -spot.x * 24}])
+	stage.held = stage.things.size() - 1
+	stage.show_thing(stage.things[-1])
+	_arrange()
+	show_tab.call_deferred("Move")
+
+## Take out, on the map: whatever it is about.
+func _out_with_it() -> void:
+	if stage.held >= 0:
+		take_thing()
+	else:
+		take_out()
+
+func _thing_names() -> Array[String]:
+	var all: Array[String] = []
+	var twice := {}
+	for t in stage.things:
+		twice[t.kind] = twice.get(t.kind, 0) + 1
+		all.append(Thing.title(t.kind) + (" %d" % twice[t.kind] if twice[t.kind] > 1 else ""))
+	return all
+
+func take_thing(i := stage.held) -> void:
+	if i < 0 or i >= stage.things.size() or _busy:
+		return
+	remember()
+	var gone := _thing_names()[i]
+	var left := stage.things.map(func(t: Thing) -> Dictionary: return t.state())
+	left.remove_at(i)
+	stage.held = -1
+	stage.put(left)
+	_arrange()
+	show_tab(tab)
+	tell("%s is out. Undo brings it back." % gone)
 
 ## Who can be had from the internet: gray, with their size. A tap gets them, and they walk in.
 func _far() -> void:
@@ -655,7 +717,8 @@ func cloned(key: String, gone := false) -> void:
 
 ## Everybody in the scene, each with a way out, and all of them at once.
 func _everyone_here() -> void:
-	var names := _names()
+	var people := stage.people.size()
+	var names := _names() + _thing_names()
 	for i in names.size():
 		var line := PanelContainer.new()
 		line.add_theme_stylebox_override("panel", _flat(CARD, 24, 4))
@@ -663,13 +726,17 @@ func _everyone_here() -> void:
 		h.add_theme_constant_override("separation", 8)
 		var face := Control.new()
 		face.custom_minimum_size = Vector2(42, 40)
-		var pic: Texture2D = pics.get(stage.people[i].key, {}).get("face:Calm")
+		var pic: Texture2D = pics.get(stage.people[i].key, {}).get("face:Calm") if i < people else Thing.picture(stage.things[i - people].kind)
 		face.draw.connect(func() -> void: StageMap.draw_portrait(face, pic, Vector2(22, 20), 17, INK))
 		var l := Label.new()
 		l.text = names[i]
 		l.clip_text = true
 		l.size_flags_horizontal = SIZE_EXPAND_FILL
-		var b := _button("Take out", func() -> void: take_out.call_deferred(i))
+		var b := _button("Take out", func() -> void:
+			if i < people:
+				take_out.call_deferred(i)
+			else:
+				take_thing.call_deferred(i - people))
 		b.name = "Out"
 		b.custom_minimum_size = Vector2(86, 40)
 		for s in [["normal", CARD.lightened(0.12)], ["hover", CARD.lightened(0.2)]]:
@@ -684,7 +751,7 @@ func _everyone_here() -> void:
 	for s in [["normal", RED], ["hover", RED.lightened(0.1)]]:
 		all.add_theme_stylebox_override(s[0], _flat(s[1]))
 	_list.add_child(all)
-	_note("Start over takes everyone out, with their words. The place stays, and Undo brings them back.")
+	_note("Start over takes everyone and everything out, with their words. The place stays, and Undo brings them back.")
 
 ## The drop-down for the light, shut: the scene as it is, and its light's name.
 func _light_button() -> Button:
@@ -763,10 +830,10 @@ func _grid(kind: String, names: Array, now: String, do: Callable) -> void:
 	var g := GridContainer.new()
 	g.name = "Grid"
 	for n: String in names:
-		var b := _button(n.capitalize() if kind == "pose" else _title(n) if kind == "who" else n, do.bind(n))
+		var b := _button(n.capitalize() if kind in ["pose", "thing"] else _title(n) if kind == "who" else n, do.bind(n))
 		b.toggle_mode = true
 		b.set_pressed_no_signal(n == now)
-		b.icon = stage.card_of(n) if kind == "place" else _face_of(n) if kind == "who" else _light_pics.get(n, _sky_card(n)) if kind == "light" else small.get(kind + ":" + n)
+		b.icon = stage.card_of(n) if kind == "place" else _face_of(n) if kind == "who" else Thing.picture(n) if kind == "thing" else _light_pics.get(n, _sky_card(n)) if kind == "light" else small.get(kind + ":" + n)
 		b.expand_icon = true
 		b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		b.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
@@ -789,15 +856,15 @@ func _columns_of(g: GridContainer) -> void:
 	var pictures := g.get_child(0).has_meta("picture")
 	if pictures:
 		g.columns = 3 if upright or _tray_w >= 280 else 2
-	elif g.name == "Styles":
-		g.columns = 3
+	elif g.name in ["Styles", "Parts"]:
+		g.columns = g.get_child_count()
 	elif g.name == "Files":
 		g.columns = 2 if _tray_w >= 280 else 1
 	elif _map:
 		g.columns = 3 if _tray_w >= 280 else 2
 	else:
 		g.columns = 2 if _tray_w >= 230 else 1
-	var tight := g.name == "Styles" and _tray_w < 300  # three names beside each other on a narrow page
+	var tight := g.name in ["Styles", "Parts"] and _tray_w < 300  # three names beside each other on a narrow page
 	var gap := 4 if tight else 8
 	var w := floorf((_tray_w - 10 - (g.columns - 1) * gap) / g.columns)
 	g.add_theme_constant_override("h_separation", gap)
@@ -820,7 +887,7 @@ func _row_high(wide: float) -> float:
 	if stage.people.is_empty() and _known().is_empty() and not web.here():
 		return 0.0
 	var on_a_line := maxi(1, int(wide / minf(CELL.x, wide / 5)))  # five to a line in the narrowest tray
-	return ceilf((stage.people.size() + 2.0) / on_a_line) * CELL.y
+	return ceilf((stage.people.size() + (3.0 if stage.things else 2.0)) / on_a_line) * CELL.y
 
 func _names() -> Array[String]:
 	var all: Array[String] = []
@@ -832,7 +899,7 @@ func _names() -> Array[String]:
 	return all
 
 ## The x on the chosen face. What can be tapped is larger than what is drawn.
-func _way_out(cell: Button, i: int) -> void:
+func _way_out(cell: Button, out: Callable) -> void:
 	var b := Button.new()
 	b.name = "Out"
 	b.focus_mode = FOCUS_NONE
@@ -841,7 +908,7 @@ func _way_out(cell: Button, i: int) -> void:
 	b.position = Vector2(cell.custom_minimum_size.x * 0.5 + 4, -2)
 	for s in ["normal", "hover", "pressed", "hover_pressed", "focus"]:
 		b.add_theme_stylebox_override(s, StyleBoxEmpty.new())
-	b.pressed.connect(func() -> void: take_out.call_deferred(i))
+	b.pressed.connect(func() -> void: out.call_deferred())
 	b.draw.connect(func() -> void:
 		var m := Vector2(12, 11)
 		b.draw_circle(m, 10.5, BACK, true, -1, true)
@@ -859,9 +926,12 @@ func _faces() -> void:
 		return
 	var names := _names()
 	for i in names.size():
-		_cell(names[i], pics.get(stage.people[i].key, {}).get("face:Calm"), i == stage.chosen and not tab in ["Add"], choose.bind(i))
-		if i == stage.chosen and tab != "Add":
-			_way_out(_row.get_child(-1), i)
+		_cell(names[i], pics.get(stage.people[i].key, {}).get("face:Calm"), i == stage.chosen and tab != "Add" and stage.held < 0, choose.bind(i))
+		if i == stage.chosen and tab != "Add" and stage.held < 0:
+			_way_out(_row.get_child(-1), take_out.bind(i))
+	if stage.held >= 0:  # of the objects only the one in hand: ten more would fill the page
+		_cell(_thing_names()[stage.held], Thing.picture(stage.things[stage.held].kind), true, show_tab.bind("Move"))
+		_way_out(_row.get_child(-1), take_thing.bind(stage.held))
 	_cell("Add", null, tab == "Add", show_tab.bind("Add"))
 	_cell("Move", null, tab == "Move", show_tab.bind("Move"))
 
@@ -895,6 +965,7 @@ func _cell(t: String, pic: Texture2D, on: bool, do: Callable) -> void:
 func choose(i: int) -> void:
 	var writing := _words != null and _words.has_focus()
 	stage.chosen = i
+	stage.held = -1
 	stage.redraw()
 	show_tab("Pose" if tab == "Add" else tab)
 	if writing and _words:  # straight on with the next one's words
@@ -906,6 +977,8 @@ func choose(i: int) -> void:
 func _tapped(what: String, other: bool) -> void:
 	if what == "words":
 		show_tab("Words")
+	elif what == "thing":
+		show_tab("Move")
 	elif other and tab in ["Pose", "Face", "Words", "Move"]:
 		choose(stage.chosen)
 	else:
@@ -1088,8 +1161,12 @@ func _join_in(p: Stage.Person) -> void:
 
 func turn(by: float) -> void:
 	remember()
-	stage.stand(_who(), _who().spot, _who().turn + by)
-	_map.queue_redraw()
+	if stage.held >= 0:
+		var t := stage.things[stage.held]
+		stage.stand_thing(t, t.spot, t.turn + by)
+	else:
+		stage.stand(_who(), _who().spot, _who().turn + by)
+	_map.again()
 
 func take_out(i := stage.chosen) -> void:
 	if i >= stage.people.size() or _busy:
@@ -1106,15 +1183,16 @@ func take_out(i := stage.chosen) -> void:
 
 ## An empty scene, in the same place.
 func start_over() -> void:
-	if stage.people.is_empty() or _busy:
+	if stage.people.is_empty() and stage.things.is_empty() or _busy:
 		return
 	remember()
+	stage.put([])
 	for p: Stage.Person in stage.people.duplicate():
 		stage.take_out(p)
 	stage.look(Stage.front())
 	_arrange()
 	show_tab("Add")
-	tell("Everyone is out. Undo brings them back.")
+	tell("The scene is empty. Undo brings everything back.")
 
 ## A balloon goes over its speaker's own head, clear of the others.
 func _over_head(p := _who()) -> void:
@@ -1132,6 +1210,8 @@ func _over_head(p := _who()) -> void:
 func state() -> Dictionary:
 	var s := {street = stage.place, light = stage.lit, view = stage.view.duplicate(), people = stage.people.map(func(p: Stage.Person) -> Dictionary:
 		return {key = p.key, pose = p.pose, mood = p.mood, spot = p.spot, turn = p.turn, text = p.balloon.text, place = p.balloon.place})}
+	if stage.things:
+		s.things = stage.things.map(func(t: Thing) -> Dictionary: return t.state())
 	if stage.room:  # from a game night (tale.gd)
 		s.room = stage.room
 	return s
@@ -1234,6 +1314,7 @@ func undo() -> void:
 		_back.pop_back()
 	if not _back.is_empty():
 		await _wear_state(_back.pop_back())
+		_arrange()  # the row may be higher or lower now
 		show_tab(tab)
 	_undo.disabled = _back.is_empty()
 

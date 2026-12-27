@@ -1,6 +1,7 @@
 class_name StageMap
 extends Control
-## The place seen from above, flat, to move people about: drag a face to walk, drag its arrow to turn.
+## The place seen from above, flat, to move people and objects about: drag a face to walk, drag its arrow to turn.
+## Its numbers: first the people, then the objects.
 
 signal grabbed  ## something is about to change
 signal changed
@@ -30,7 +31,7 @@ func _ready() -> void:
 	add_child(_vp)
 	_cam.projection = Camera3D.PROJECTION_ORTHOGONAL
 	_cam.size = WIDE * HIGH
-	_cam.cull_mask = 1  # the place without the people: those are on layer 2
+	_cam.cull_mask = 1 | Thing.MAP_ONLY  # the place and the objects without the people: those are on layer 2
 	_cam.near = 0.01
 	_vp.add_child(_cam)
 	_cam.look_at_from_position(Vector3(MID.x, 1.2, MID.y), Vector3(MID.x, 0, MID.y), Vector3.FORWARD)  # from under the roofs
@@ -53,8 +54,32 @@ func to_spot(p: Vector2) -> Vector2:
 static func ahead(turn: float) -> Vector2:
 	return Vector2(sin(deg_to_rad(turn)), cos(deg_to_rad(turn)))
 
+func thing(i: int) -> Thing:
+	return stage.things[i - stage.people.size()] if i >= stage.people.size() else null
+
+func spot_of(i: int) -> Vector2:
+	return thing(i).spot if thing(i) else stage.people[i].spot
+
+func turn_of(i: int) -> float:
+	return thing(i).turn if thing(i) else stage.people[i].turn
+
+func now() -> int:
+	return stage.people.size() + stage.held if stage.held >= 0 else stage.chosen
+
+## From the middle to the tip of the arrow. An object's stays on the map, on the object itself if need be.
+func _tip(i: int) -> float:
+	if not thing(i):
+		return ARROW
+	var far := maxf(ARROW, thing(i).ground().end.y * size.x / WIDE + 24)
+	while far > 26 and not Rect2(Vector2.ZERO, size).grow(-2).has_point(to_map(thing(i).spot) + ahead(thing(i).turn) * far):
+		far -= 3
+	return far
+
 func arrow(i: int) -> Vector2:
-	return to_map(stage.people[i].spot) + ahead(stage.people[i].turn) * (ARROW - 8)
+	return to_map(spot_of(i)) + ahead(turn_of(i)) * (_tip(i) - 8)
+
+func _point(m: Vector2, d: Vector2, far: float, tint: Color) -> void:
+	draw_colored_polygon(PackedVector2Array([m + d * far, m + d * (far - 16) + d.orthogonal() * 12, m + d * (far - 16) - d.orthogonal() * 12]), tint)
 
 func _draw() -> void:
 	draw_texture_rect(_vp.get_texture(), Rect2(Vector2.ZERO, size), false)
@@ -63,17 +88,24 @@ func _draw() -> void:
 	var half := atan(tan(deg_to_rad(c.fov * 0.5)) * stage.size.x / maxf(stage.size.y, 1))
 	var way := Vector2(-c.global_basis.z.x, -c.global_basis.z.z).normalized() * size.x * 4
 	draw_colored_polygon(PackedVector2Array([eye, eye + way.rotated(-half), eye + way.rotated(half)]), Color(1, 1, 1, 0.22))  # what the camera sees
+	if stage.held >= 0:
+		var t := stage.things[stage.held]
+		var line := PackedVector2Array()
+		for s in t.rim():
+			line.append(to_map(s))
+		draw_polyline(line, Color(0, 0, 0, 0.35), 7.0, true)
+		draw_polyline(line, gold, 3.0, true)
+		_point(to_map(t.spot), ahead(t.turn), _tip(now()), gold)
 	for k in stage.people.size() + 1:  # the chosen one last, on top
 		var i := k if k < stage.people.size() else stage.chosen
 		if i >= stage.people.size() or (k == stage.chosen and stage.people.size() > 1 and k < stage.people.size()):
 			continue
-		var on := i == stage.chosen
+		var on := i == stage.chosen and stage.held < 0
 		var m := to_map(stage.people[i].spot)
 		var d := ahead(stage.people[i].turn)
-		var q := d.orthogonal()
 		var tint := gold if on else Color("f6f0e6")
 		draw_circle(m, FACE + 5, Color(0, 0, 0, 0.35), true, -1, true)
-		draw_colored_polygon(PackedVector2Array([m + d * ARROW, m + d * (FACE + 5) + q * 12, m + d * (FACE + 5) - q * 12]), tint)
+		_point(m, d, ARROW, tint)
 		draw_portrait(self, portrait.call(stage.people[i]), m, FACE, tint)
 
 static func draw_portrait(on: CanvasItem, pic: Texture2D, mid: Vector2, r: float, edge: Color) -> void:
@@ -118,19 +150,26 @@ func _gui_input(e: InputEvent) -> void:
 func _take(p: Vector2) -> void:
 	_drag = ""
 	_moved = false
-	if stage.people.is_empty():
-		return
 	var best := INF
 	var who := -1
-	for i in stage.people.size():
-		var face := to_map(stage.people[i].spot).distance_to(p)
+	var bare := stage.people.all(func(o: Stage.Person) -> bool: return to_map(o.spot).distance_to(p) > FACE)  # no face is under the finger
+	for i in stage.people.size() + stage.things.size():
+		var mine := i == now()
+		var mid := to_map(spot_of(i)).distance_to(p)
+		var body := mid
+		if thing(i):  # a face lies on top of it, but just beside the face it is the object
+			var out := thing(i).away(to_spot(p)) * size.x / WIDE
+			body = FACE + minf(mid, 100) * 0.05 if out <= 0.0 else FACE + 6 + out if out < 14 or mid < 26 else INF
+			if mine and out <= 0.0 and bare:
+				body = -1.0  # the one in hand comes before somebody's arrow that lies on it
 		var tip := arrow(i).distance_to(p)
-		var mine := i == stage.chosen
-		if face < 34 and face < best:  # a finger is wide
-			best = face
+		if body < 34 and body < best:  # a finger is wide
+			best = body
 			who = i
 			_drag = "walk"
-		if tip < (30 if mine else 20) and face > FACE - 3:  # on the face itself it is a walk
+		if thing(i) and not mine:
+			continue  # only the chosen object shows its arrow
+		if tip < (30 if mine else 20) and (mid > FACE - 3 if not thing(i) else body > FACE + 5 or tip < 17):  # on the face itself it is a walk
 			var far := tip - 100 if mine and tip < 17 else tip - 12 if mine else tip
 			if far < best:
 				best = far
@@ -138,13 +177,15 @@ func _take(p: Vector2) -> void:
 				_drag = "turn"
 	if who < 0:
 		return
-	var m := to_map(stage.people[who].spot)
+	var m := to_map(spot_of(who))
 	_from = p - m if _drag == "turn" else m - p
-	_turn = stage.people[who].turn
+	_turn = turn_of(who)
 	_choose(who)
 
 func _choose(i: int) -> void:
-	stage.chosen = i
+	stage.held = i - stage.people.size() if thing(i) else -1
+	if stage.held < 0:
+		stage.chosen = i
 	stage.redraw()
 	queue_redraw()
 	changed.emit()
@@ -153,25 +194,41 @@ func _choose(i: int) -> void:
 func _let_go(p: Vector2) -> void:
 	if _drag == "turn" and not _moved:
 		for i in stage.people.size():
-			if i != stage.chosen and to_map(stage.people[i].spot).distance_to(p) < FACE:
+			if i != now() and to_map(stage.people[i].spot).distance_to(p) < FACE:
 				_choose(i)
+				_drag = ""
+				return
+		for i in stage.things.size():
+			if i != stage.held and stage.things[i].away(to_spot(p)) <= 0.0:
+				_choose(stage.people.size() + i)
 				break
 	_drag = ""
 
 func _pull(p: Vector2) -> void:
 	if _drag == "":
 		return
-	if not _moved and p.distance_to(to_map(stage.people[stage.chosen].spot) + (_from if _drag == "turn" else -_from)) < 3:
+	if not _moved and p.distance_to(to_map(spot_of(now())) + (_from if _drag == "turn" else -_from)) < 3:
 		return  # a tap that trembles
 	if not _moved:
 		grabbed.emit()
 		_moved = true
-	var who: Stage.Person = stage.people[stage.chosen]
+	var i := now()
+	var spot := spot_of(i)
+	var turn := turn_of(i)
 	if _drag == "walk":
-		stage.stand(who, to_spot(p + _from), who.turn)
+		spot = to_spot(p + _from)
 	else:
-		var d := p - to_map(who.spot)
+		var d := p - to_map(spot)
 		if d.length() > 8:  # as far round as the finger went, wherever it began
-			stage.stand(who, who.spot, wrapf(_turn + rad_to_deg(d.angle_to(_from)), -180, 180))
-	queue_redraw()
+			turn = wrapf(_turn + rad_to_deg(d.angle_to(_from)), -180, 180)
+	if thing(i):
+		stage.stand_thing(thing(i), spot, turn)
+	else:
+		stage.stand(stage.people[i], spot, turn)
+	again()
 	changed.emit()
+
+## Something on it moved: the picture from above too.
+func again() -> void:
+	_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+	queue_redraw()
