@@ -1,1 +1,1 @@
-Your characters can sit on a chair and sleep in a bed: two new poses, Chair and Sleep. Objects can be made smaller or bigger, and a chest can stand on the table.
+People you move now stop at each other and at what stands there, like the Christmas tree or a wall. And when you import a folder, files older than the characters you have are left alone.

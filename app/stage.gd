@@ -9,19 +9,20 @@ signal pinched_or_dragged  ## the camera or the balloon moved
 
 ## The places a panel can happen in: a file in sets/ (workshop/src/street_glb.py makes them) and the light that belongs to it.
 ## sun: where from (degrees), colour, strength. back: the light from behind that draws the hero's edge. lamps: place, colour, strength, reach.
+## solid: what stands on the floor within reach, measured in metres: [across, towards the camera, how far round it] or the two corners of a box.
 const PLACES := {
-	"Archway": {file = "street", sky = "4a5fa0", soft = ["bdccff", 0.42], sun = [-44, 28, "fff2e0", 0.60], back = [165, "ffffff", 0.16],
+	"Archway": {file = "street", solid = [[-1.95, -1.90, -1.39, -1.50], [1.39, -1.90, 1.95, -1.50]], sky = "4a5fa0", soft = ["bdccff", 0.42], sun = [-44, 28, "fff2e0", 0.60], back = [165, "ffffff", 0.16],
 		lamps = [[-1.55, 1.6, -1.2, "ff9e47", 1.1, 2.6], [1.55, 1.6, -1.2, "ff9e47", 1.1, 2.6]]},
 	"Dusk": {file = "dusk", sky = "8a3040", soft = ["d9a8b4", 0.40], sun = [-34, 34, "ffdcc0", 0.60], back = [150, "ff6a50", 0.45],
 		lamps = [[-1.55, 1.6, -1.4, "ff8a3c", 1.3, 2.8], [1.55, 1.6, -1.4, "ff8a3c", 1.3, 2.8]]},
-	"Hills": {file = "hills", day = true, sky = "e9b04c", soft = ["d6e0ff", 0.36], sun = [-46, 32, "fff0d8", 0.66], back = [165, "ffffff", 0.16], lamps = []},
-	"Village": {file = "village", sky = "34498f", soft = ["b4c6ff", 0.40], sun = [-42, 30, "ffeeda", 0.50], back = [160, "a8c0ff", 0.30],
+	"Hills": {file = "hills", solid = [[-0.62, -1.47, 0.82, -1.38]], day = true, sky = "e9b04c", soft = ["d6e0ff", 0.36], sun = [-46, 32, "fff0d8", 0.66], back = [165, "ffffff", 0.16], lamps = []},
+	"Village": {file = "village", solid = [[0.64, -1.25, 0.54], [-0.98, -1.15, 0.20]], sky = "34498f", soft = ["b4c6ff", 0.40], sun = [-42, 30, "ffeeda", 0.50], back = [160, "a8c0ff", 0.30],
 		lamps = [[-1.9, 0.9, -2.2, "ffa850", 0.9, 1.8], [2.1, 0.9, -2.3, "ffa850", 0.9, 1.8], [0.62, 0.9, -0.55, "ffc070", 0.5, 1.3]]},
-	"Dungeon": {file = "dungeon", sky = "15121f", soft = ["b4b8ea", 0.30], sun = [-44, 28, "e6dcff", 0.40], back = [160, "ffb070", 0.30],
+	"Dungeon": {file = "dungeon", solid = [[0.55, -1.85, 1.06, -1.45]], sky = "15121f", soft = ["b4b8ea", 0.30], sun = [-44, 28, "e6dcff", 0.40], back = [160, "ffb070", 0.30],
 		lamps = [[0.14, 1.45, -1.55, "ff9a48", 1.7, 3.0], [-2.8, 1.45, -1.55, "ff9a48", 1.5, 2.8], [2.8, 1.45, -1.55, "ff9a48", 1.5, 2.8]]},
-	"Tavern": {file = "tavern", sky = "2a1c18", soft = ["ffdcb8", 0.36], sun = [-44, 28, "ffe8cc", 0.46], back = [160, "ffa860", 0.25],
+	"Tavern": {file = "tavern", solid = [[-0.86, -1.90, 0.44, -1.49], [-2.3, -0.96, -1.62, -0.38], [-2.2, -0.26, -1.86, 0.05], [1.84, -0.6, 2.2, -0.25]], sky = "2a1c18", soft = ["ffdcb8", 0.36], sun = [-44, 28, "ffe8cc", 0.46], back = [160, "ffa860", 0.25],
 		lamps = [[-0.2, 0.42, -1.10, "ff8a3c", 1.7, 2.6], [-2.4, 1.0, -0.65, "ffb060", 1.0, 2.0], [2.5, 1.0, -0.5, "ffb060", 0.9, 1.9]]},
-	"Cave": {file = "cave", sky = "0e0d15", soft = ["9aa6d8", 0.32], sun = [-52, 26, "c4d0f4", 0.42], back = [165, "7c96e0", 0.24],
+	"Cave": {file = "cave", solid = [[-1.05, -1.27, 0.28], [0.02, -1.80, 1.24, -1.40], [1.52, -1.45, 2.06, -1.0]], sky = "0e0d15", soft = ["9aa6d8", 0.32], sun = [-52, 26, "c4d0f4", 0.42], back = [165, "7c96e0", 0.24],
 		lamps = [[-1.05, 0.55, -1.08, "ff8a38", 2.2, 3.2]]}}
 const ROOM := "Game map"  ## a place too, but one of its own for every panel: the room of a night (room.gd), kept in `room`
 const AS_MADE := "Original"  ## the place's own light
@@ -62,7 +63,9 @@ class Person extends RefCounted:
 	var turn := 0.0  ## degrees; 0 looks at the reader
 	var on: Thing  ## the chair they sit on, the bed they lie on (settle)
 
-const BODY := 0.15  ## so far people keep from objects
+const BODY := 0.15  ## so far people keep from objects,
+const NEAR := 0.11  ## and so much further from each other: close enough to fight or to hug
+const CAT := 0.07  ## a cat goes nearer
 const SEAT_HIGH := 0.303  ## the pose Chair is made for this height, this far to the front edge,
 const SEAT_DEEP := 0.166
 const PILLOW := 0.42  ## and Sleep for a pillow this far from the bed's middle
@@ -88,6 +91,7 @@ var place := "Archway"  ## one of PLACES, or ROOM
 var room := {}  ## what Room.of() gave: it stays while another place is tried, so that one can come back
 var lit := AS_MADE  ## or one of LIGHTS; it stays when the place changes
 var _ground: Node3D  ## the set
+var _solid := []  ## and what is in the way in it: [corners, the box around them]
 var _lights: Node3D  ## and its light
 var _flat := []  ## [material, its colour as made] of the windows and the far hills
 var _trying := 0  ## counts up, so that a round of light pictures that isn't wanted any more stops
@@ -140,6 +144,10 @@ func go(to: String) -> void:
 	vp.add_child(_ground)
 	var built: Node3D = Room.build(room) if place == ROOM else (load("res://sets/%s.glb" % PLACES[place].file) as PackedScene).instantiate()
 	_ground.add_child(built)
+	_solid.clear()
+	for s: Array in (Room.solid(room) if place == ROOM else PLACES[place].get("solid", [])):
+		_solid.append(_bounds(PackedVector2Array(s) if s[0] is Vector2 else _round_one(Vector2(s[0], s[1]), s[2]) if s.size() == 3
+			else PackedVector2Array([Vector2(s[0], s[1]), Vector2(s[2], s[1]), Vector2(s[2], s[3]), Vector2(s[0], s[3])])))
 	for m: MeshInstance3D in built.find_children("*", "MeshInstance3D", true, false):
 		var mat := m.mesh.surface_get_material(0) as BaseMaterial3D
 		mat.vertex_color_use_as_albedo = true
@@ -430,25 +438,22 @@ func take_pose(p: Person, pose: String) -> bool:
 			if things.size() >= MOST_THINGS:
 				return false
 			var turned := 0.0 if lay else p.turn
-			put(things.map(func(t: Thing) -> Dictionary: return t.state()) + [{kind = "chair", spot = clear(p.spot, 0.24, [before]), turn = turned}])
+			put(things.map(func(t: Thing) -> Dictionary: return t.state()) + [{kind = "chair", spot = clear(p.spot, 0.24, [before, p]), turn = turned}])
 			its = things[-1]
 		p.pose = pose
 		if its:
 			stand(p, its.spot, its.turn)
-		else:  # on the floor, seen from the side, and nothing stands before them
+		else:  # on the floor, seen from the side, and nothing and nobody stands before them
 			var turned := 72.0 if p.spot.x <= 0 else -72.0
-			var long := func(s: Vector2) -> PackedVector2Array:
-				var pts := PackedVector2Array()
-				for c: Vector2 in [Vector2(-0.18, -0.6), Vector2(0.18, -0.6), Vector2(0.18, 0.55), Vector2(-0.18, 0.55)]:
-					pts.append(s + c.rotated(-deg_to_rad(turned)))
-				return pts
-			var those := things.filter(func(t: Thing) -> bool: return t.under == null and not t.kind in Thing.OPEN)
+			var long := _long.bind(turned)
 			var spot := p.spot
-			if those.any(func(t: Thing) -> bool: return Thing.out_of(long.call(spot), t.corners()) != Vector2.ZERO):
-				for t: Thing in those:
-					if Thing.out_of(long.call(p.spot), t.corners()) != Vector2.ZERO:
-						spot.y = maxf(spot.y, t.spot.y + 0.5)
-			stand(p, _pushed(spot, long, those, SPOTS.grow_individual(-0.35, 0, -0.35, 0)), turned)  # head and feet stay on the map
+			for t in things:
+				if t.under == null and not t.kind in Thing.OPEN and Thing.out_of(long.call(p.spot), t.corners()) != Vector2.ZERO:
+					spot.y = maxf(spot.y, t.spot.y + 0.5)
+			for o in people:
+				if o != p and o.on == null and Thing.out_of(long.call(p.spot), _body(o, o.spot)) != Vector2.ZERO:
+					spot.y = maxf(spot.y, o.spot.y + 0.35)
+			stand(p, _pushed(spot, long, _in_the_way([p]), SPOTS.grow_individual(-0.35, 0, -0.35, 0)), turned)  # head and feet stay on the map
 		return true
 	p.pose = pose
 	if before:  # up, and a step away from it: ahead of a chair, beside a bed
@@ -458,7 +463,7 @@ func take_pose(p: Person, pose: String) -> bool:
 			d = -d  # on the reader's side
 		if not SPOTS.has_point(before.spot + d) and SPOTS.has_point(before.spot - d):
 			d = -d
-		stand(p, clear(before.spot + d, BODY, []), 0.0 if lay else p.turn)
+		stand(p, clear(before.spot + d, BODY, [p]), 0.0 if lay else p.turn)
 	elif lay:
 		stand(p, p.spot, 0.0)
 	else:
@@ -467,25 +472,61 @@ func take_pose(p: Person, pose: String) -> bool:
 
 ## The place nearest to this one where somebody (or something round) so big doesn't stand in an object; the same one when there is none.
 func clear(at: Vector2, r: float, but: Array) -> Vector2:
-	return _pushed(at, _round_one.bind(r), things.filter(func(t: Thing) -> bool: return not t in but and t.under == null and not t.kind in Thing.OPEN), SPOTS)
+	return _pushed(at, _round_one.bind(r), _in_the_way(but), SPOTS)
+
+## All that stands on the floor but these, [corners, the box around them] each: the place's own, objects, people. r: how wide people are.
+func _in_the_way(but: Array, r := NEAR, open := false) -> Array:
+	var all := _solid.duplicate()
+	if open:  # one stands on it or in it: only the place itself is in its way
+		return all
+	for t in things:
+		if t.under == null and not t.kind in Thing.OPEN and not t in but:
+			all.append(_bounds(t.corners()))
+	for p in people:
+		if not p in but and (p.on == null or p.on.kind in Thing.OPEN):  # else it is their chair that is in the way
+			all.append(_bounds(_body(p, p.spot, r)))
+	return all
+
+static func _bounds(pts: PackedVector2Array) -> Array:
+	var box := Rect2(pts[0], Vector2.ZERO)
+	for q in pts:
+		box = box.expand(q)
+	return [pts, box]
+
+## The floor somebody takes up.
+func _body(p: Person, at: Vector2, r := NEAR) -> PackedVector2Array:
+	return _long(at, p.turn) if p.pose == "Sleep" else _round_one(at, minf(r, CAT) if p.hero.small else r)
+
+## Lying down.
+static func _long(at: Vector2, turned: float) -> PackedVector2Array:
+	var pts := PackedVector2Array()
+	for c: Vector2 in [Vector2(-0.18, -0.6), Vector2(0.18, -0.6), Vector2(0.18, 0.55), Vector2(-0.18, 0.55)]:
+		pts.append(at + c.rotated(-deg_to_rad(turned)))
+	return pts
+
+## The shortest way out of the first of these that is touched; nothing when none is.
+static func _out(me: PackedVector2Array, those: Array) -> Vector2:
+	var box: Rect2 = _bounds(me)[1]
+	for o: Array in those:
+		if box.intersects(o[1]):
+			var d := Thing.out_of(me, o[0])
+			if d.length() > 0.001:
+				return d
+	return Vector2.ZERO
 
 func _pushed(at: Vector2, me: Callable, those: Array, within: Rect2, or_else := Vector2.INF) -> Vector2:
 	var s := at.clamp(within.position, within.end)
-	for go_round in 8:
-		var free := true
-		for t: Thing in those:
-			var d := Thing.out_of(me.call(s), t.corners())
-			if d.length() > 0.001:
-				s = (s + d * 1.001).clamp(within.position, within.end)
-				free = false
-		if free:
+	for i in 24:
+		var d := _out(me.call(s), those)
+		if d == Vector2.ZERO:
 			return s
+		s = (s + d * 1.001).clamp(within.position, within.end)
 	return at.clamp(within.position, within.end) if or_else == Vector2.INF else or_else
 
 ## From where it stands towards a place: straight there when that is free, else as far as it goes, on the side it comes from.
 func _towards(from: Vector2, to: Vector2, me: Callable, those: Array, within: Rect2) -> Vector2:
 	var goal := to.clamp(within.position, within.end)
-	if those.all(func(t: Thing) -> bool: return Thing.out_of(me.call(goal), t.corners()).length() < 0.001):
+	if _out(me.call(goal), those) == Vector2.ZERO:
 		return goal
 	var s := _pushed(from, me, those, within, from)
 	for i in ceili(s.distance_to(goal) / 0.03) + 6:
@@ -495,14 +536,14 @@ func _towards(from: Vector2, to: Vector2, me: Callable, those: Array, within: Re
 		s = next
 	return s
 
-## A finger drags somebody there: they stop at objects. Who sits or lies on something takes it along.
+## A finger drags somebody there: they stop at what stands there and at others. Who sits or lies on something takes it along.
 func walk(p: Person, spot: Vector2, turn: float) -> void:
 	if p.on:
 		push(p.on, spot, turn)
-	elif p.pose == "Sleep":
+	elif spot.is_equal_approx(p.spot) and p.pose != "Sleep":  # only turned round
 		stand(p, spot, turn)
 	else:
-		stand(p, _towards(p.spot, spot, _round_one, things.filter(func(t: Thing) -> bool: return t.under == null and not t.kind in Thing.OPEN), SPOTS), turn)
+		stand(p, _towards(p.spot, spot, _long.bind(turn) if p.pose == "Sleep" else _round_one.bind(BODY), _in_the_way([p]), SPOTS), turn)
 
 static func _round_one(s: Vector2, r := BODY) -> PackedVector2Array:
 	var pts := PackedVector2Array()
@@ -527,17 +568,12 @@ func push(t: Thing, spot: Vector2, turn: float) -> void:
 		var g := top.ground().grow(-0.03)
 		t.spot = top.spot + (spot - top.spot).rotated(deg_to_rad(top.turn)).clamp(g.position, g.end).rotated(-deg_to_rad(top.turn))
 	else:
-		var those := things.filter(func(o: Thing) -> bool: return o != t and o.under == null and not (o.kind == "bedroll" or t.kind == "bedroll" or o.kind == "tent" or t.kind == "tent"))
-		var walls := FLOOR
-		var s := _towards(was, spot, t.corners, those, walls)
-		if not t.kind in Thing.OPEN:  # and people stand in its way
-			for p in people:
-				if p.on == null and p.pose != "Sleep" and Thing.out_of(t.corners(s), _round_one(p.spot)).length() > 0.001:
-					var d := Thing.out_of(t.corners(s), _round_one(p.spot))
-					s = _pushed(s + d * 1.001, t.corners, those, walls, was)
-					if Thing.out_of(t.corners(s), _round_one(p.spot)).length() > 0.002:
-						s = was
-		t.spot = s
+		var those := _in_the_way([t], BODY, t.kind in Thing.OPEN)
+		t.spot = _towards(was, spot, t.corners, those, FLOOR)
+		if by != 0.0 and _out(t.corners(), those) != Vector2.ZERO:  # no room to turn here
+			t.turn = wrapf(t.turn - by, -180, 180)
+			by = 0.0
+			t.spot = _towards(was, spot, t.corners, those, FLOOR)
 	for o: Thing in riding:
 		o.spot = t.spot + (o.spot - was).rotated(-deg_to_rad(by))
 		o.turn = wrapf(o.turn + by, -180, 180)
@@ -572,6 +608,10 @@ func put(list: Array) -> void:
 		held = -1
 	settle()
 
+## How a new object looks when it comes in there: a little towards the middle; a bed is seen from the side.
+static func facing(kind: String, spot: Vector2) -> float:
+	return -spot.x * 24 if not kind in Thing.BEDS else 65.0 if spot.x <= 0 else -65.0
+
 ## A free spot for a new object: small ones in front, but not before anybody, big ones behind the people.
 func room_for(kind: String) -> Vector2:
 	var t := Thing.new(kind)
@@ -582,6 +622,8 @@ func room_for(kind: String) -> Vector2:
 	var best := -INF
 	var got: Vector2 = spots[0]
 	for s: Vector2 in spots:
+		t.turn = facing(kind, s)
+		s = _pushed(s, t.corners, _solid, FLOOR)
 		t.spot = s
 		var free := 1.0
 		for p in people:
@@ -590,6 +632,8 @@ func room_for(kind: String) -> Vector2:
 				free -= 0.5
 		for o in things:
 			free = minf(free, o.away(s) - half)
+		if _out(t.corners(), _solid) != Vector2.ZERO:
+			free -= 1.0
 		if not kind in Thing.BIG and absf(s.x) + t.ground().size.x * 0.5 > (FAR_OFF - s.y) * tan(deg_to_rad(cam.fov * 0.5)) * vp.size.x / vp.size.y:
 			free -= 0.4  # an upright picture doesn't reach that far
 		if free > best + 0.001:

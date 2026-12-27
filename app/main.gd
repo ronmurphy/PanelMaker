@@ -543,7 +543,7 @@ func add_thing(kind: String) -> void:
 		return
 	remember()
 	var spot := stage.room_for(kind)
-	stage.put(stage.things.map(func(t: Thing) -> Dictionary: return t.state()) + [{kind = kind, spot = spot, turn = -spot.x * 24 if not kind in Thing.BEDS else 65.0 if spot.x <= 0 else -65.0}])  # a bed is seen from the side
+	stage.put(stage.things.map(func(t: Thing) -> Dictionary: return t.state()) + [{kind = kind, spot = spot, turn = Stage.facing(kind, spot)}])
 	stage.held = stage.things.size() - 1
 	stage.show_thing(stage.things[-1])
 	_arrange()
@@ -1156,7 +1156,7 @@ func _join_in(p: Stage.Person) -> void:
 		free = [Vector2(0.2, 0.42), Vector2(-0.2, 0.42), Vector2(0.55, 0.42), Vector2(-0.55, 0.42), Vector2(0, 0.42), Vector2(0.85, 0.3)]
 	for s: Vector2 in free:
 		if stage.people.all(func(o: Stage.Person) -> bool: return o.spot.distance_to(s) > (0.3 if p.hero.small or o.hero.small else 0.44)):
-			p.spot = s
+			p.spot = stage.clear(s, Stage.BODY, [])  # nor in a table
 			p.turn = -s.x * 32
 			break
 	stage.bring(p)
@@ -1450,10 +1450,15 @@ static func wear(h: Hero, p: String, m: String) -> void:
 
 func pick_hero() -> void:
 	_ask_for("Open hero files", PackedStringArray(["*.glb;Hero files"]), DisplayServer.FILE_DIALOG_MODE_OPEN_FILES, func(paths: PackedStringArray) -> void:
-		if paths.size() == 1:
+		if paths.size() == 1 and not _is_older(paths[0]):
 			open_hero(paths[0])
 		elif _begin():
 			_import.these(Array(paths)))
+
+## A file of somebody who is here in a newer one: that is asked about first.
+func _is_older(path: String) -> bool:
+	var who := Import._who(path)
+	return not who.is_empty() and _has(_key(who.name, who.style)) and Import.older(path, HEROES.path_join(_key(who.name, who.style) + ".glb"))
 
 func pick_folder() -> void:
 	_ask_for("Choose the folder with your heroes", PackedStringArray(), DisplayServer.FILE_DIALOG_MODE_OPEN_DIR, func(paths: PackedStringArray) -> void: scan(paths[0]))

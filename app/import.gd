@@ -9,7 +9,7 @@ const MANY := 5000  ## files and folders looked at, at most
 const NEW := Color("7cc98a")
 
 var desk: Control  ## main.gd
-var found := {}  ## "new" | "changed" | "same" -> [{key, path, stamp}]
+var found := {}  ## "new" | "changed" | "older" | "same" -> [{key, path, stamp}]
 var strange := 0  ## .glb files that aren't heroes
 var step := ""  ## "looking", "asking", "taking"
 var _stop := false
@@ -117,7 +117,7 @@ func sort(files: Array) -> void:
 		var key: String = desk._key(who.name, who.style)
 		if not best.has(key) or files[i].stamp > best[key].stamp:
 			best[key] = {key = key, path = files[i].path, stamp = files[i].stamp}
-	found = {new = [], changed = [], same = []}
+	found = {new = [], changed = [], older = [], same = []}
 	var keys := best.keys()
 	keys.sort()
 	for i in keys.size():
@@ -127,7 +127,8 @@ func sort(files: Array) -> void:
 		await _breath()
 		if _stop:
 			return
-		found["new" if not desk._has(k) else "same" if _equal(best[k].path, desk.HEROES.path_join(k + ".glb")) else "changed"].append(best[k])
+		var ours: String = desk.HEROES.path_join(k + ".glb")
+		found["new" if not desk._has(k) else "same" if _equal(best[k].path, ours) else "older" if older(best[k].path, ours) else "changed"].append(best[k])
 	_ask()
 
 ## The files and folders in a folder: [{name, path, folder, stamp}]; null when it can't be opened.
@@ -173,6 +174,28 @@ static func _query(uri: JavaObject) -> JavaObject:
 	var app: JavaObject = Engine.get_singleton("AndroidRuntime").getApplicationContext()
 	var c: JavaObject = app.getContentResolver().query(uri, PackedStringArray(["document_id", "_display_name", "mime_type", "last_modified"]), "", PackedStringArray(), "", null)
 	return null if JavaClassWrapper.get_exception() != null else c
+
+## Is this file from before ours? Its maker writes the day into it (made, beside the name and the faces); with the same day, or none,
+## it is the one that lacks poses ours has. When a file came onto the phone says nothing: an old one can be copied today.
+static func older(path: String, ours: String) -> bool:
+	var a := Hero.told(path)
+	var b := Hero.told(ours)
+	if a.is_empty() or b.is_empty():
+		return false
+	if _made(a) != _made(b):
+		return _made(a) < _made(b)
+	var know := func(j: Dictionary) -> Array: return j.get("animations", []).map(func(x: Dictionary) -> String: return str(x.get("name", "")))
+	var its: Array = know.call(a)
+	var more: Array = know.call(b)
+	return its.size() < more.size() and its.all(func(n: String) -> bool: return n in more)
+
+## Seconds since 1970; 0 in the files from before this was written.
+static func _made(json: Dictionary) -> float:
+	for n: Dictionary in json.get("nodes", []):
+		var x: Variant = n.get("extras")
+		if x is Dictionary and x.has("faces") and (x.get("made") is float or x.get("made") is int):
+			return x.made
+	return 0.0
 
 ## Who is in the file, from its first part only: {name, style}, or empty when it isn't a hero.
 static func _who(path: String) -> Dictionary:
@@ -228,13 +251,14 @@ func _ask() -> void:
 	step = "asking"
 	var n: int = found.new.size()
 	var c: int = found.changed.size()
+	var o: int = found.older.size()
 	var s: int = found.same.size()
-	if n + c + s == 0:
+	if n + c + o + s == 0:
 		_nothing("No hero files there", "Choose the folder that holds the .glb files made for Panel Maker."
 			+ (" Android doesn't let apps look in Download itself, only in a folder inside it." if OS.has_feature("android") else ""))
 		return
-	_clear("Found %d hero file%s" % [n + c + s, "" if n + c + s == 1 else "s"])
-	for l: Array in [[n, NEW, "new", names(found.new)], [c, desk.GOLD, "changed", names(found.changed)], [s, desk.DIM, "the same", "nothing to do"]]:
+	_clear("Found %d hero file%s" % [n + c + o + s, "" if n + c + o + s == 1 else "s"])
+	for l: Array in [[n, NEW, "new", names(found.new)], [c, desk.GOLD, "changed", names(found.changed)], [o, desk.DIM, "older than yours", names(found.older) + ". Yours stay."], [s, desk.DIM, "the same", "nothing to do"]]:
 		if l[0] > 0:
 			_count(l[0], l[1], l[2], l[3])
 	if strange > 0:
@@ -246,7 +270,11 @@ func _ask() -> void:
 		_choice("Add the new one" if n == 1 else "Add the new ones", take.bind(found.new), true)
 	elif c:
 		_choice("Update the changed one" if c == 1 else "Update the changed ones", take.bind(found.changed), true)
-	_choice("Cancel" if n + c else "Good", leave, n + c == 0)
+	elif o:  # only these: somebody may want them back
+		_choice("Keep mine", leave, true)
+		_choice("Take the older one" if o == 1 else "Take the older ones", take.bind(found.older))
+	if n + c + o == 0 or n + c:
+		_choice("Cancel" if n + c else "Good", leave, n + c == 0)
 	place()
 
 ## "Goblin, Bandit: Joking, Boss fight" when they all have the same styles, else "Goblin (Joking), Bandit". Every day goes without saying.

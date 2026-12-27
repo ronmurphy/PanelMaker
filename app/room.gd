@@ -391,6 +391,33 @@ static func _on_wall(room: Dictionary, l: Array) -> Array:
 				best = [p, n]
 	return best
 
+## What is in the way in it, in metres, corners each: the walls (and all that is behind them), shut doors, the posts of open ones,
+## bowls of fire, and what grows near.
+static func solid(room: Dictionary) -> Array:
+	var all := []
+	for w: Array in room.walls:
+		var a: Vector2 = w[0]
+		var b: Vector2 = w[1]
+		var way := (b - a).normalized()
+		var off := way.orthogonal()
+		off = off if off.dot((a + b) * 0.5) > 0 else -off  # away from the people
+		var half := 0.30 if w[4] == "cavern" else 0.21
+		if w[2] == "door" and w[3]:
+			for p: Vector2 in [a, b]:
+				all.append([p - way * 0.12 - off * 0.23, p + way * 0.12 - off * 0.23, p + way * 0.12 + off * 0.23, p - way * 0.12 + off * 0.23])
+		else:
+			all.append([a - off * half, b - off * half, b + off * 4.0, a + off * 4.0])
+	var circle := func(p: Vector2, r: float) -> void: all.append(range(10).map(func(i: int) -> Vector2: return p + Vector2.from_angle(TAU * i / 10.0) * r))
+	for l: Array in room.lamps:
+		if FIRES.has(l[1]) and _on_wall(room, l).is_empty() and not Rect2(-2.0, -1.1, 4.0, 8.0).has_point(l[0]):
+			circle.call(l[0], 0.24)
+	var wild: Dictionary = room.get("wild", {})
+	for kind: String in ["tree", "fir", "bush", "rock", "cactus"]:
+		for t: Vector3 in wild.get(kind, PackedVector3Array()):
+			if t.y > -4.0 and absf(t.x) < 4.0:
+				circle.call(Vector2(t.x, t.y), t.z * (0.45 if kind in ["bush", "rock"] else 0.18))
+	return all.map(func(pts: Array) -> Array: return pts.map(func(p: Vector2) -> Vector2: return p * Clay.SQUARE))
+
 static func build(room: Dictionary) -> Node3D:
 	var key := hash(room)
 	if not _made.has(key):
