@@ -22,6 +22,8 @@ var _iks := {}
 
 ## Reads the file. Returns null when it isn't a hero.
 static func load_file(path: String) -> Hero:
+	if told(path).is_empty():
+		return null
 	var doc := GLTFDocument.new()
 	var state := GLTFState.new()
 	if doc.append_from_file(path, state) != OK:
@@ -36,6 +38,67 @@ static func load_file(path: String) -> Hero:
 		hero.free()
 		return null
 	return hero
+
+## What a GLB says about itself, from its first part only; empty when it isn't one, is cut off or doesn't add up.
+static func told(path: String) -> Dictionary:
+	var f := FileAccess.open(path, FileAccess.READ)
+	if f == null or f.get_length() < 20 or f.get_32() != 0x46546C67:  # "glTF"
+		return {}
+	f.get_32()
+	f.get_32()
+	var long := f.get_32()
+	if f.get_32() != 0x4E4F534A or long > 16_000_000 or long > f.get_length():  # "JSON"
+		return {}
+	var j := JSON.new()  # quiet about a broken file
+	if j.parse(f.get_buffer(long).get_string_from_utf8()) != OK or not j.data is Dictionary or not _sound(j.data):
+		return {}
+	return j.data
+
+## Every number that names another part names one that's there, and no part is inside itself: Godot's own
+## reader trusts them, and a file that lies ends the app. (DnDAbove's, from its core/figures.gd.)
+static func _sound(json: Dictionary) -> bool:
+	for k in ["nodes", "meshes", "skins", "animations", "scenes"]:
+		if not json.get(k, []) is Array or not json.get(k, []).all(func(x): return x is Dictionary):
+			return false
+	var nodes: Array = json.get("nodes", [])
+	var fits := func(x, many: int) -> bool: return x is float and x >= 0 and x < many and x == floorf(x)
+	var fit_nodes := func(d: Dictionary, k: String) -> bool:
+		return d.get(k, []) is Array and d.get(k, []).all(fits.bind(nodes.size()))
+	var up := PackedInt32Array()  # a node's parent
+	up.resize(nodes.size())
+	up.fill(-1)
+	for i in nodes.size():
+		var nd: Dictionary = nodes[i]
+		if nd.has("mesh") and not fits.call(nd.mesh, json.get("meshes", []).size()):
+			return false
+		if nd.has("skin") and not fits.call(nd.skin, json.get("skins", []).size()):
+			return false
+		if not fit_nodes.call(nd, "children"):
+			return false
+		for c in nd.get("children", []):
+			if up[int(c)] >= 0:
+				return false  # in two places
+			up[int(c)] = i
+	for i in nodes.size():
+		var at := i
+		for step in nodes.size() + 1:
+			at = up[at]
+			if at < 0:
+				break
+		if at >= 0:
+			return false  # round and round
+	for sk in json.get("skins", []):
+		if not fit_nodes.call(sk, "joints") or (sk.has("skeleton") and not fits.call(sk.skeleton, nodes.size())):
+			return false
+	for sc in json.get("scenes", []):
+		if not fit_nodes.call(sc, "nodes"):
+			return false
+	for an in json.get("animations", []):
+		for ch in an.get("channels", []) if an.get("channels", []) is Array else []:
+			var to = ch.get("target") if ch is Dictionary else null
+			if not to is Dictionary or (to.has("node") and not fits.call(to.node, nodes.size())):
+				return false
+	return true
 
 ## Whose file it is, by what the exporter wrote beside the model: {name, style}; empty when it isn't a hero.
 static func who(nodes: Array) -> Dictionary:

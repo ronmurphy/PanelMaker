@@ -46,6 +46,7 @@ var _here := false  ## on the page Add: who is in the scene, instead of who can 
 var _clones := ""  ## on the page Add: whose clones are shown, instead of everybody
 var _clone: CloneMaker
 var _clone_shut := -1000
+var _tale: Tale  ## a comic from a game night
 var _awake := false  ## the kept panel is back; before that there is nothing to keep
 var _rail := Panel.new()
 var _tabs := {}
@@ -575,6 +576,18 @@ func open_clone(key := "") -> void:
 	_clone.tree_exiting.connect(func() -> void: _clone_shut = Time.get_ticks_msec())
 	add_child(_clone)
 
+## A comic from a game night: only when the player asks for it.
+func open_tale() -> void:
+	if _busy or is_instance_valid(_tale):
+		return
+	if _known().is_empty():
+		tell("First get somebody to play in it: tap Panel, then Add.", 5)
+		return
+	keep()
+	_tale = Tale.new(self)
+	_tale.tree_exiting.connect(func() -> void: _clone_shut = Time.get_ticks_msec())
+	add_child(_tale)
+
 func cloned(key: String, gone := false) -> void:
 	_busy = true
 	if gone:
@@ -1081,6 +1094,8 @@ func _notification(what: int) -> void:
 			_import.leave()
 		elif is_instance_valid(_clone):
 			_clone.leave()
+		elif is_instance_valid(_tale):
+			_tale.key_back()
 		elif Time.get_ticks_msec() - _clone_shut < 600:
 			pass  # the same press shut the page Clone already, as a key: Android sends both
 		else:

@@ -266,6 +266,7 @@ static func thick(edge: String) -> float:
 static var _about := {}
 static var _middle := {}
 static var _little := {}
+static var drafts := {}  ## pictures that aren't kept (a night's moments, tale.gd): id -> {about, tex}
 
 static func kept_panels() -> Array:
 	var all := []
@@ -281,6 +282,8 @@ static func kept_panels() -> Array:
 static func about(id: String) -> Dictionary:
 	if id == "":
 		return {}
+	if drafts.has(id):
+		return drafts[id].about
 	if not _about.has(id):
 		var f := FileAccess.open(PANELS.path_join(id + ".dat"), FileAccess.READ)
 		var v: Variant = f.get_var() if f else null
@@ -288,6 +291,8 @@ static func about(id: String) -> Dictionary:
 	return _about[id]
 
 static func _read(id: String, kind: String, kept: Dictionary) -> Texture2D:
+	if drafts.has(id):
+		return drafts[id].tex
 	if not kept.has(id):
 		var img := Image.load_from_file(PANELS.path_join(id + kind)) if FileAccess.file_exists(PANELS.path_join(id + kind)) else null
 		kept[id] = ImageTexture.create_from_image(img) if img else null

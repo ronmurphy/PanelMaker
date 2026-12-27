@@ -176,18 +176,8 @@ static func _query(uri: JavaObject) -> JavaObject:
 
 ## Who is in the file, from its first part only: {name, style}, or empty when it isn't a hero.
 static func _who(path: String) -> Dictionary:
-	var f := FileAccess.open(path, FileAccess.READ)
-	if f == null or f.get_length() < 20 or f.get_32() != 0x46546C67:  # "glTF"
-		return {}
-	f.get_32()
-	f.get_32()
-	var long := f.get_32()
-	if f.get_32() != 0x4E4F534A or long > 16_000_000 or long > f.get_length():  # "JSON"
-		return {}
-	var j := JSON.new()  # quiet about a broken file
-	if j.parse(f.get_buffer(long).get_string_from_utf8()) != OK or not j.data is Dictionary or not j.data.get("nodes") is Array:
-		return {}
-	return Hero.who(j.data.nodes)
+	var said := Hero.told(path)
+	return Hero.who(said.nodes) if said.get("nodes") is Array else {}
 
 static func _equal(a: String, b: String) -> bool:
 	var f := FileAccess.open(a, FileAccess.READ)
@@ -203,11 +193,11 @@ static func _equal(a: String, b: String) -> bool:
 # ---- the folder chosen last
 
 ## Android forgets the permission when the app closes, unless it is asked to keep it.
-static func remember(folder: String) -> void:
+static func remember(folder: String, as_ := FOLDER) -> void:
 	if folder.begins_with("content://"):
 		Engine.get_singleton("AndroidRuntime").getApplicationContext().getContentResolver().takePersistableUriPermission(_uri(folder), 1)
 		JavaClassWrapper.get_exception()  # some places can't be kept: "Scan again" will say so
-	var f := FileAccess.open(FOLDER, FileAccess.WRITE)
+	var f := FileAccess.open(as_, FileAccess.WRITE)
 	if f:
 		f.store_var({folder = folder, name = name_of(folder)})
 
@@ -216,8 +206,8 @@ static func forget() -> void:
 		DirAccess.remove_absolute(FOLDER)
 
 ## {folder, name}, or empty when none was chosen yet.
-static func last() -> Dictionary:
-	var f := FileAccess.open(FOLDER, FileAccess.READ)
+static func last(as_ := FOLDER) -> Dictionary:
+	var f := FileAccess.open(as_, FileAccess.READ)
 	var d: Variant = f.get_var() if f else null
 	return d if d is Dictionary and d.has_all(["folder", "name"]) else {}
 

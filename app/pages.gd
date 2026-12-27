@@ -140,6 +140,7 @@ func fill(tab: String) -> void:
 					b.add_child.call_deferred(c),
 				ids.map(func(id: String) -> String: return "Page %d" % (ids.find(id) + 1)))
 			desk._list.add_child(desk._button("New page", new_page))
+			desk._list.add_child(desk._button("Comic from a game night", desk.open_tale))
 			desk._list.add_child(desk._button("Yes, throw page %d away" % (ids.find(view.page.id) + 1) if sure else "Throw this page away", throw_page))
 			desk._note("Save puts the page you see in Pictures. The pages themselves are kept here by themselves.")
 

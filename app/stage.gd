@@ -379,12 +379,12 @@ func picture() -> Image:
 const WIDER := 2.0  ## how much more of the place the wide picture shows, in the panel's heights
 
 ## For a comic page: more of the place than the panel shows, square, without balloons, so that it fills a frame of any shape.
-func wide_picture() -> Image:
+func wide_picture(big := 2560) -> Image:
 	var before := cam.fov
 	cam.fov = rad_to_deg(2 * atan(WIDER * tan(deg_to_rad(before * 0.5))))
 	for p in people:
 		p.balloon.visible = false
-	var img := await _shoot(Vector2i(2560, 2560))
+	var img := await _shoot(Vector2i(big, big))
 	for p in people:
 		p.balloon.visible = true
 	cam.fov = before

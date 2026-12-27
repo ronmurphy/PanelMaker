@@ -1,0 +1,894 @@
+class_name Tale
+extends Control
+## "Comic from a game night": pick a night, then its moments, from a list with the best ones ticked (List) or with a slider over
+## the page (Slide). Reading is all it does with the night (nights.gd), and only from here. Nothing is kept until Save or Change it.
+
+const FOLDER := "user://nights.dat"  ## the folder with the nights, chosen once
+const ROLES := {  # what somebody does in a moment -> the poses for it, the best one first
+	attack = ["SwordUp", "Attack", "Aim", "Sling", "Cast", "Point", "Threaten", "Reach", "Paw"], shoot = ["Aim", "Sling", "Attack", "SwordUp", "Threaten", "Reach", "Paw"],
+	cast = ["Cast", "Point", "SwordUp", "Aim", "Threaten", "Groan", "Paw"], hurt = ["Hurt", "LookAside"], down = ["Hurt", "Sit"],
+	guard = ["Guard", "Threaten", "Stand", "Tilt"], threat = ["Threaten", "Attack", "Reach", "Guard", "Point"], cheer = ["Cheer", "Laugh", "Paw"],
+	walk = ["Walk", "Shamble", "Sit"], talk = ["Laugh", "Wave", "Stand", "Tilt"], oops = ["Shy", "Hurt", "LookAside"]}
+const MONSTERS := ["Goblin", "Bandit", "Skeleton", "Zombie"]
+const KINDS := {undead = ["Skeleton", "Zombie"], humanoid = ["Bandit", "Goblin"], fey = ["Goblin", "Bandit"], fiend = ["Zombie", "Goblin"]}
+const BODIES := 7  ## read and waiting, at most: each takes much of a phone's memory
+const DRAFT := 900
+
+var desk: Control  ## main.gd
+var step := ""  ## "nights", "cast", "list", "page", "slide"
+var all := []  ## the night's moments (Nights.moments)
+var ticked := {}  ## a moment's number -> true
+var picks := []  ## the page: a moment's number for each frame, -1 for none
+var kept := []  ## Slide: the frames that have their picture
+var at := 0  ## Slide: the moment under the knob
+var plays := {}  ## a name in the night -> who plays them: a hero's file name, "" for nobody
+var places := {}  ## a map's number -> {place, light}
+var working := false
+var view := Comic.new()
+var _night := {}
+var _before := "list"  ## where Back goes from "cast"
+var _gone := false
+var _pressed := -1000
+var _stage := Stage.new()
+var _bodies: Array[Stage.Person] = []
+var _asked := []  ## moments to draw, the most wanted first
+var _states := {}  ## a moment's number -> its panel, as main.gd's state()
+var _drawing := false
+var _slider := Control.new()
+var _scroll := ScrollContainer.new()
+var _list := VBoxContainer.new()
+var _back: Button
+var _go: Button
+var _make: Button  ## under the list, always in sight
+var _title := Label.new()
+var _halves := HBoxContainer.new()
+var _two := {}  ## "List" | "Slide"
+var _said := Label.new()
+var _none: Texture2D
+var _cards := {}  ## a moment's number -> its buttons, waiting for the picture
+
+func _init(desk_: Control) -> void:
+	desk = desk_
+
+func _ready() -> void:
+	set_anchors_and_offsets_preset(PRESET_FULL_RECT)
+	_none = ImageTexture.create_from_image(Image.create_empty(8, 8, false, Image.FORMAT_RGBA8))
+	_stage.size = Vector2(800, 800)
+	_stage.visible = false
+	add_child(_stage)
+	var bg := ColorRect.new()
+	bg.color = desk.BACK
+	bg.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
+	add_child(bg)
+	_back = desk._button("Back", back)
+	_go = desk._button("Save", save, true)
+	_make = desk._button("Make my comic", func() -> void: make.call_deferred(), true)
+	_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_title.add_theme_font_size_override("font_size", 19)
+	_halves.add_theme_constant_override("separation", 6)
+	for t: String in ["List", "Slide"]:
+		var b: Button = desk._button(t, turn_to.bind(t))
+		b.toggle_mode = true
+		b.size_flags_horizontal = SIZE_EXPAND_FILL
+		_two[t] = b
+		_halves.add_child(b)
+	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_scroll.scroll_deadzone = 10
+	_list.size_flags_horizontal = SIZE_EXPAND_FILL
+	_list.add_theme_constant_override("separation", 8)
+	_scroll.add_child(_list)
+	_slider.draw.connect(_draw_slider)
+	_slider.gui_input.connect(_on_slider)
+	_said.add_theme_stylebox_override("normal", desk._flat(desk.DARK, 20, 12))
+	_said.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_said.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_said.mouse_filter = MOUSE_FILTER_IGNORE
+	_said.visible = false
+	for c: Control in [_back, _title, _go, _halves, view, _slider, _scroll, _make, _said]:
+		add_child(c)
+	view.page = Comic.fresh()
+	view.picked.connect(func(_i: int) -> void: _chose())
+	resized.connect(place)
+	nights()
+
+func _unhandled_key_input(e: InputEvent) -> void:
+	if e.is_action_pressed("ui_cancel"):
+		get_viewport().set_input_as_handled()
+		key_back()
+
+func _exit_tree() -> void:
+	Comic.drafts.clear()
+
+## Android sends its Back twice: as a key and as a wish to go back.
+func key_back() -> void:
+	if Time.get_ticks_msec() - _pressed > 600:
+		_pressed = Time.get_ticks_msec()
+		back()
+
+func back() -> void:
+	if working:
+		return
+	match step:
+		"cast": show_step(_before)
+		"page": show_step("list")
+		"list", "slide": nights()
+		_: leave()
+
+func leave() -> void:
+	if working or _gone:
+		return
+	_gone = true
+	visible = false
+	while _drawing:  # a picture is being made with things of this page
+		await get_tree().process_frame
+	queue_free()
+
+func tell(t: String, seconds := 3.5) -> void:
+	_said.text = t
+	_said.visible = t != ""
+	place()
+	if t != "" and seconds > 0:
+		await get_tree().create_timer(seconds).timeout
+		if _said.text == t:
+			_said.visible = false
+
+# ---- where things are
+
+func place() -> void:
+	var r: Rect2 = desk._safe()
+	_back.position = r.position + Vector2(10, 8)
+	_back.size = Vector2(86, 46)
+	_go.position = Vector2(r.end.x - 96, r.position.y + 8)
+	_go.size = Vector2(86, 46)
+	var both := step in ["list", "page", "slide"]
+	var paging := step in ["page", "slide"]
+	_go.visible = paging
+	_halves.visible = both
+	_title.visible = not both
+	view.visible = paging
+	_slider.visible = step == "slide"
+	_halves.position = r.position + Vector2(104, 8)
+	_halves.size = Vector2(minf(r.size.x - 208, 260), 46)
+	_halves.position.x = r.get_center().x - _halves.size.x / 2
+	_title.position = r.position + Vector2(100, 8)
+	_title.size = Vector2(r.size.x - 200, 46)
+	var y := r.position.y + 62
+	var whole := Rect2(r.position.x + 10, y, r.size.x - 20, r.end.y - y - 8)
+	var tray := whole
+	if paging and desk.upright:
+		if step == "slide":
+			_slider.position = whole.position
+			_slider.size = Vector2(whole.size.x, 76)
+			y += 82
+		var h := minf(whole.size.x * Comic.HIGH, r.end.y - y - (150 if step == "slide" else 236))
+		view.size = Vector2(h / Comic.HIGH, h)
+		view.position = Vector2(whole.get_center().x - view.size.x / 2, y)
+		tray = Rect2(whole.position.x, y + h + 8, whole.size.x, r.end.y - y - h - 16)
+	elif paging:
+		var w := minf(whole.size.y / Comic.HIGH, whole.size.x * 0.55)
+		view.size = Vector2(w, w * Comic.HIGH)
+		view.position = whole.position
+		tray = Rect2(whole.position.x + w + 14, y, whole.size.x - w - 14, whole.size.y)
+		if step == "slide":
+			_slider.position = tray.position
+			_slider.size = Vector2(tray.size.x, 76)
+			tray = tray.grow_side(SIDE_TOP, -82)
+	elif whole.size.x > 720:
+		tray = Rect2(whole.get_center().x - 360, y, 720, whole.size.y)
+	_make.visible = step == "list"
+	if _make.visible:
+		tray.size.y -= 62
+		_make.position = Vector2(tray.position.x, tray.end.y + 8)
+		_make.size = Vector2(tray.size.x, 54)
+	_scroll.position = tray.position
+	_scroll.size = tray.size
+	var w := minf(whole.size.x - 20, 340)
+	_said.custom_minimum_size.x = w
+	_said.size = Vector2(w, 0)
+	_said.position = Vector2(whole.get_center().x - w / 2, whole.end.y - _said.get_combined_minimum_size().y - 70)
+	_slider.queue_redraw()
+
+func show_step(s: String) -> void:
+	var same := s == step
+	step = s
+	_two.List.set_pressed_no_signal(s != "slide")
+	_two.Slide.set_pressed_no_signal(s == "slide")
+	for c in _list.get_children():
+		_list.remove_child(c)
+		c.queue_free()
+	_cards.clear()
+	if not same:
+		_scroll.scroll_vertical = 0
+	match s:
+		"nights": _title.text = "Game nights"
+		"cast": _cast_page()
+		"list": _list_page()
+		"page": _page_page()
+		"slide": _slide_page()
+	place()
+
+func turn_to(t: String) -> void:
+	_two.List.set_pressed_no_signal(step != "slide")
+	_two.Slide.set_pressed_no_signal(step == "slide")
+	if working or step == ("slide" if t == "Slide" else "list"):
+		return
+	if t == "List":
+		show_step("list")
+		return
+	if picks.is_empty():
+		_lay("Action", [])
+	kept = picks.map(func(p: int) -> bool: return p >= 0)
+	view.chosen = maxi(0, kept.find(false))
+	show_step("slide")
+	_chose()
+
+func _line(t: String) -> void:
+	var l := Label.new()
+	l.text = t
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.add_theme_font_size_override("font_size", 17)
+	_list.add_child(l)
+
+func _small(t: String) -> void:
+	var l := Label.new()
+	l.text = t
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.add_theme_color_override("font_color", desk.DIM)
+	_list.add_child(l)
+
+func _add(t: String, do: Callable, gold := false) -> Button:
+	var b: Button = desk._button(t, func() -> void: do.call_deferred(), gold)
+	b.custom_minimum_size.y = 50
+	b.mouse_filter = MOUSE_FILTER_PASS
+	b.clip_text = true
+	_list.add_child(b)
+	return b
+
+# ---- the nights
+
+## Looks in the folder now, because the player asked.
+func nights() -> void:
+	show_step("nights")
+	var folder: String = Import.last(FOLDER).get("folder", "")
+	if folder == "" and not OS.has_feature("mobile"):
+		folder = OS.get_system_dir(OS.SYSTEM_DIR_DOCUMENTS).path_join("Companion")
+	var got: Variant = Nights.in_folder(folder) if folder != "" and (folder.begins_with("content://") or DirAccess.dir_exists_absolute(folder)) else null
+	if got == null:
+		_line("Where are your game nights?")
+		_small("Character Companion saves each night as you play. Choose its folder once: Documents, then %s." % ("CharacterCompanion, then History" if OS.has_feature("mobile") else "Companion"))
+		_add("Choose the folder", pick_folder, true)
+		return
+	if got.nights.is_empty():
+		_line("No finished game nights there")
+	else:
+		_line("Pick a night")
+	for n: Dictionary in got.nights.slice(0, 40):
+		_add(n.day + ("" if n.table == "" else "  ·  " + n.table), open.bind(n))
+	if got.playing > 0:
+		_small("One night is still being played. It comes here when it's over." if got.playing == 1 else "%d nights are still being played. They come here when they're over." % got.playing)
+	_add("Another folder", pick_folder)
+
+func pick_folder() -> void:
+	desk._ask_for("Choose the folder with your game nights", PackedStringArray(), DisplayServer.FILE_DIALOG_MODE_OPEN_DIR, func(paths: PackedStringArray) -> void:
+		Import.remember(paths[0], FOLDER)
+		if not _gone:
+			nights())
+
+func open(n: Dictionary) -> void:
+	_night = n
+	tell("One moment...", 0)
+	for i in 3:
+		await get_tree().process_frame
+	all = Nights.moments(Nights.read(n.path))
+	tell("")
+	if all.is_empty():
+		tell("Nothing happened in that night that could be a picture.", 5)
+		return
+	ticked.clear()
+	picks.clear()
+	kept.clear()
+	at = 0
+	plays.clear()
+	places.clear()
+	_forget_drawings()
+	for i: int in Nights.best(all, 5):
+		ticked[i] = true
+	_find_players()
+	for m: Dictionary in all:
+		if not places.has(m.map.n):
+			places[m.map.n] = _first_place(m)
+	show_step("list")
+
+# ---- who plays whom, and where
+
+func _find_players() -> void:
+	var here := {}  # "goblin" -> "Goblin"
+	for k: String in desk._known():
+		here[Nights.plain(desk._body(k))] = desk._base(k)
+	for c: String in Paint.clones():
+		if desk._any_style(c) != "":
+			here[Nights.plain(Paint.clones()[c].name)] = c
+	var spare := here.values().filter(func(k: String) -> bool: return not k in MONSTERS and not "~" in k and not k in ["Calico", "Ginger"])
+	var folk := {}
+	for m: Dictionary in all:
+		for c: Dictionary in m.cast:
+			if not folk.has(c.name) or c.art + c.type != "":
+				folk[c.name] = c
+	for named: bool in [true, false]:  # who has a model of their own first; then the stand-ins
+		for n: String in folk:
+			if plays.has(n):
+				continue
+			var c: Dictionary = folk[n]
+			var me := Nights.plain(n)
+			var key := ""
+			if here.has(me):
+				key = here[me]
+			elif here.has(Nights.plain(n.get_slice(" ", 0))) and c.hero:
+				key = here[Nights.plain(n.get_slice(" ", 0))]
+			elif not c.hero:
+				for h: String in here:
+					if h.length() > 2 and (h in me or h in Nights.plain(c.art)):
+						key = here[h]
+			if named:
+				if key != "":
+					plays[n] = key
+					spare.erase(key)
+				continue
+			var from: Array = spare if c.hero and spare else KINDS.get(c.type.to_lower(), MONSTERS).filter(func(k: String) -> bool: return k in here.values())
+			if from.is_empty():
+				from = here.values()
+			var used := func(k: String) -> int: return plays.values().count(k)
+			plays[n] = from.reduce(func(a: String, b: String) -> String: return b if used.call(b) < used.call(a) else a)  # whoever is in it least
+			if c.hero:
+				spare.erase(plays[n])
+
+static func _first_place(m: Dictionary) -> Dictionary:
+	var n: String = m.map.name.to_lower()
+	var p := "Hills"
+	for w: Array in [["Village", ["village", "town", "inn", "tavern", "farm", "snow"]], ["Archway", ["street", "city", "castle", "gate", "cave", "dungeon", "crypt", "ruin", "temple", "sewer", "keep"]]]:
+		if w[1].any(func(s: String) -> bool: return s in n):
+			p = w[0]
+	return {place = p, light = {day = "Daylight", dim = "Dim", dark = "Night time"}.get(m.light, Stage.AS_MADE)}
+
+func _cast_page() -> void:
+	_title.text = "Who and where"
+	_line("Who plays whom? Tap one to change it")
+	var g := GridContainer.new()
+	g.columns = maxi(3, int(minf(size.x, 720) / 112))
+	for n: String in plays:
+		g.add_child(_card(Nights.short(n), desk._face_of(_key_of(plays[n])) if plays[n] != "" else _none, false, _choose_player.bind(n)))
+	_list.add_child(g)
+	var maps := {}
+	for m: Dictionary in all:
+		maps[m.map.n] = m.map.name if m.map.name != "" else "Where it happens"
+	for i: int in maps:
+		_line(maps[i])
+		var row := GridContainer.new()
+		row.columns = 4
+		for p: String in Stage.PLACES:
+			row.add_child(_card(p, load("res://sets/%s.png" % Stage.PLACES[p].file), places[i].place == p, func() -> void:
+				places[i].place = p
+				_forget_drawings()
+				show_step("cast")))
+		_list.add_child(row)
+		var o := OptionButton.new()
+		o.custom_minimum_size.y = 46
+		for l: String in [Stage.AS_MADE] + Stage.LIGHTS.keys():
+			o.add_item("Light: " + l)
+			if l == places[i].light:
+				o.select(o.item_count - 1)
+		o.item_selected.connect(func(k: int) -> void:
+			places[i].light = ([Stage.AS_MADE] + Stage.LIGHTS.keys())[k]
+			_forget_drawings())
+		_list.add_child(o)
+	_add("Done", back, true)
+
+func _choose_player(n: String) -> void:
+	for c in _list.get_children():
+		_list.remove_child(c)
+		c.queue_free()
+	_line("Who plays %s?" % n)
+	var g := GridContainer.new()
+	g.columns = maxi(3, int(minf(size.x, 720) / 112))
+	var who: Array = desk._known().map(func(k: String) -> String: return desk._base(k)) + Paint.clones().keys().filter(func(k: String) -> bool: return desk._any_style(k) != "")
+	for k: String in who + [""]:
+		g.add_child(_card(desk._title(k) if k != "" else "Leave out", desk._face_of(_key_of(k)) if k != "" else _none, plays[n] == k, func() -> void:
+			plays[n] = k
+			_forget_drawings()
+			show_step("cast")))
+	_list.add_child(g)
+
+func _key_of(k: String) -> String:
+	return desk._any_style(k)
+
+func _card(t: String, pic: Texture2D, on: bool, do: Callable) -> Button:
+	var b: Button = desk._button(t, func() -> void: do.call_deferred())
+	b.toggle_mode = true
+	b.set_pressed_no_signal(on)
+	b.icon = pic if pic else _none
+	b.expand_icon = true
+	b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	b.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
+	b.clip_text = true
+	b.size_flags_horizontal = SIZE_EXPAND_FILL
+	b.custom_minimum_size = Vector2(76, 104)
+	b.add_theme_font_size_override("font_size", 13)
+	b.mouse_filter = MOUSE_FILTER_PASS
+	for s in ["normal", "hover", "pressed", "hover_pressed"]:
+		b.add_theme_stylebox_override(s, desk._flat(desk.GOLD if "pressed" in s else desk.CARD, 12, 5))
+	return b
+
+# ---- the list
+
+func _list_page() -> void:
+	_line("%s: pick the moments" % _night.get("day", "The night"))
+	_add("Who and where", func() -> void:
+		_before = "list"
+		show_step("cast"))
+	var shown := Nights.best(all, 24)
+	for i: int in ticked:
+		if not i in shown:
+			shown.append(i)
+	shown.sort()
+	for i: int in shown:
+		_list.add_child(_moment(i))
+	_ask_for_all(shown)
+
+func _moment(i: int) -> Button:
+	var m: Dictionary = all[i]
+	var b: Button = desk._button("", func() -> void:
+		if not ticked.has(i) and ticked.size() >= 6:
+			tell("A page has room for six. Take another one off first.")
+		elif not ticked.erase(i):
+			ticked[i] = true
+		_list.queue_redraw()
+		for c: Button in _cards.values():
+			c.queue_redraw())
+	b.name = "Moment%d" % i
+	b.mouse_filter = MOUSE_FILTER_PASS
+	b.custom_minimum_size.y = 96
+	for k in ["normal", "hover", "pressed"]:
+		b.add_theme_stylebox_override(k, desk._flat(desk.CARD, 16, 6))
+	var pic := TextureRect.new()
+	pic.name = "Pic"
+	pic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	pic.position = Vector2(8, 8)
+	pic.size = Vector2(80, 80)
+	pic.mouse_filter = MOUSE_FILTER_IGNORE
+	b.add_child(pic)
+	var y := 8.0
+	for w: Array in [[m.title, 16, desk.INK], [m.sub, 13, desk.DIM]]:
+		var l := Label.new()
+		l.text = w[0]
+		l.add_theme_font_size_override("font_size", w[1])
+		l.add_theme_color_override("font_color", w[2])
+		l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		l.clip_text = true
+		l.set_anchors_and_offsets_preset(PRESET_TOP_WIDE)
+		l.offset_left = 100
+		l.offset_right = -12
+		l.offset_top = y
+		l.offset_bottom = y + 26
+		l.mouse_filter = MOUSE_FILTER_IGNORE
+		b.add_child(l)
+		y += 25
+	b.draw.connect(func() -> void:
+		var font := get_theme_default_font()
+		b.draw_string(font, Vector2(100, 82), m.time, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, desk.DIM)
+		_sign(b, m.sign, Vector2(158, 77), 9)
+		var c := Vector2(b.size.x - 26, 70)
+		var on := ticked.has(i)
+		b.draw_circle(c, 14, desk.GOLD if on else desk.BACK, true, -1, true)
+		if on:
+			b.draw_polyline(PackedVector2Array([c + Vector2(-6, 0), c + Vector2(-2, 5), c + Vector2(7, -5)]), desk.DARK, 3.0, true)
+		else:
+			b.draw_arc(c, 13, 0, TAU, 32, desk.DIM, 2.0, true))
+	_cards[i] = b
+	_show_on(i)
+	return b
+
+## The little sign of a moment: a heart, a 20, somebody down, somebody up again.
+func _sign(on: CanvasItem, what: String, c: Vector2, r: float) -> void:
+	match what:
+		"heart":
+			var red := Color("e8506e")
+			var p := PackedVector2Array()
+			for k in 32:
+				var a := TAU * k / 32
+				p.append(c + Vector2(pow(sin(a), 3) * 16, -(13 * cos(a) - 5 * cos(2 * a) - 2 * cos(3 * a) - cos(4 * a))) * r / 15)
+			on.draw_colored_polygon(p, red)
+		"crit":
+			var p := PackedVector2Array()
+			for k in 6:
+				p.append(c + Vector2.from_angle(TAU * k / 6 + PI / 6) * r * 1.15)
+			on.draw_colored_polygon(p, desk.GOLD)
+			on.draw_string(get_theme_default_font(), c + Vector2(-r, r * 0.4), "20", HORIZONTAL_ALIGNMENT_CENTER, r * 2, int(r * 1.05), desk.DARK)
+		"down", "up":
+			var s := 1.0 if what == "down" else -1.0
+			on.draw_circle(c, r, Color("8aa6cc") if what == "down" else Color("7cc98a"), true, -1, true)
+			on.draw_colored_polygon(PackedVector2Array([c + Vector2(-r * 0.5, -r * 0.3 * s), c + Vector2(r * 0.5, -r * 0.3 * s), c + Vector2(0, r * 0.55 * s)]), desk.DARK)
+
+# ---- the page
+
+## A layout for so many pictures, another one than now if there is one.
+func _lay(want: String, chosen: Array) -> void:
+	var many := maxi(1, chosen.size())
+	if want == "":
+		var fits: Array = Comic.LAYOUTS.keys().filter(func(n: String) -> bool: return Comic.LAYOUTS[n].size() + 1 == many)
+		want = fits[(fits.find(view.page.layout) + 1) % fits.size()]
+	view.page.layout = want
+	view.page.cuts = Comic.LAYOUTS[want].duplicate(true)
+	picks = chosen.duplicate()
+	while picks.size() < view.count():
+		picks.append(-1)
+	view.page.frames = []
+	view.chosen = 0
+	_fill()
+
+func make() -> void:
+	if ticked.is_empty():
+		tell("Tick a moment first.")
+		return
+	var now := ticked.keys()
+	now.sort()
+	var was := picks.filter(func(p: int) -> bool: return p >= 0)
+	was.sort()
+	if was != now or picks.has(-1):  # else the page stays as the player left it
+		_lay({1: "One", 2: "Two", 3: "Three", 4: "Manga", 5: "Action", 6: "Six"}[now.size()], now)
+	show_step("page")
+
+## The pictures into the frames; those that aren't drawn yet are asked for.
+func _fill() -> void:
+	for f in picks.size():
+		Comic.frame(view.page, f).pic = "draft-%d" % picks[f] if picks[f] >= 0 and Comic.drafts.has("draft-%d" % picks[f]) else ""
+	_ask_for_all(picks.filter(func(p: int) -> bool: return p >= 0))
+	view.queue_redraw()
+
+func _put(i: int) -> void:
+	var f := Comic.frame(view.page, view.chosen)
+	if picks[view.chosen] != i:
+		f.move = Vector2.ZERO
+		f.zoom = 1.0
+	picks[view.chosen] = i
+	_fill()
+	_ask(i)
+
+func _chose() -> void:
+	if step == "slide":
+		if picks[view.chosen] >= 0:
+			at = picks[view.chosen]
+			kept[view.chosen] = false  # it's this one's turn again
+		else:
+			_put(at)
+	show_step(step)
+
+func _page_page() -> void:
+	_line("Another moment for picture %d" % (view.chosen + 1))
+	var s := ScrollContainer.new()
+	s.name = "Others"
+	s.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	s.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_NEVER
+	s.scroll_deadzone = 10
+	s.custom_minimum_size.y = 108
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 6)
+	s.add_child(row)
+	_list.add_child(s)
+	var others := Nights.best(all, 16)
+	if picks[view.chosen] >= 0 and not picks[view.chosen] in others:
+		others.append(picks[view.chosen])
+		others.sort()
+	for i: int in others:
+		var b := _card(all[i].title, null, picks[view.chosen] == i, func() -> void:
+			_put(i)
+			var x := s.scroll_horizontal
+			show_step("page")
+			await get_tree().process_frame
+			if _list.has_node("Others"):
+				_list.get_node("Others").scroll_horizontal = x)
+		b.custom_minimum_size.x = 96
+		b.draw.connect(func() -> void: _sign(b, all[i].sign, Vector2(b.size.x - 15, 15), 9))
+		row.add_child(b)
+		_cards[i] = b
+		_show_on(i)
+	_ask_for_all(picks.filter(func(p: int) -> bool: return p >= 0) + others)
+	_add("Change this picture", change)
+	_add("Try another page", func() -> void:
+		_lay("", picks)
+		show_step("page"))
+	_small("Save keeps the page under Your pages. There you add words, edges and more.")
+
+# ---- the slider
+
+func _slide_page() -> void:
+	var open_ := kept.count(false)
+	var m: Dictionary = all[at]
+	_line("%s   %s" % [m.time, m.title])
+	if m.sub != "":
+		_small(m.sub)
+	if open_ > 0:
+		_add("Use this picture", use, true)
+		_small("Picture %d of %d. Slide to another moment, or tap a frame to change it." % [view.chosen + 1, picks.size()])
+	else:
+		_line("Your page is full")
+		_small("Tap Save, or tap a frame to change it.")
+	_add("Who and where", func() -> void:
+		_before = "slide"
+		show_step("cast"))
+
+func use() -> void:
+	if picks[view.chosen] < 0:
+		_put(at)
+	kept[view.chosen] = true
+	var next := -1
+	for k in range(1, kept.size() + 1):
+		var f := (view.chosen + k) % kept.size()
+		if not kept[f]:
+			next = f
+			break
+	if next >= 0:
+		view.chosen = next
+		at = mini(at + 1, all.size() - 1)
+		_put(at)
+	show_step("slide")
+
+func slide_to(i: int) -> void:
+	i = clampi(i, 0, all.size() - 1)
+	if i == at or kept.count(false) == 0:
+		return
+	at = i
+	_put(i)
+	show_step("slide")
+
+func _along(i: float) -> float:
+	return 22.0 + (_slider.size.x - 44.0) * (i / maxf(1.0, all.size() - 1))
+
+func _draw_slider() -> void:
+	if all.is_empty():
+		return
+	var y := 46.0
+	_slider.draw_line(Vector2(22, y), Vector2(_slider.size.x - 22, y), desk.CARD, 10, true)
+	_slider.draw_line(Vector2(22, y), Vector2(_along(at), y), desk.GOLD, 10, true)
+	var last := -100.0
+	for i in all.size():
+		var x := _along(i)
+		if all[i].sign != "" and (x - last > 17 or all[i].sign == "heart"):
+			_sign(_slider, all[i].sign, Vector2(x, 15), 8)
+			last = x
+	_slider.draw_circle(Vector2(_along(at), y), 15, desk.GOLD, true, -1, true)
+	_slider.draw_circle(Vector2(_along(at), y), 10, desk.INK, true, -1, true)
+	var font := get_theme_default_font()
+	_slider.draw_string(font, Vector2(8, 75), all[0].time, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, desk.DIM)
+	_slider.draw_string(font, Vector2(_slider.size.x - 88, 75), all.back().time, HORIZONTAL_ALIGNMENT_RIGHT, 80, 12, desk.DIM)
+
+func _on_slider(e: InputEvent) -> void:
+	if (e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT) or (e is InputEventMouseMotion and e.button_mask & MOUSE_BUTTON_MASK_LEFT):
+		slide_to(roundi((e.position.x - 22.0) / maxf(1.0, _slider.size.x - 44.0) * (all.size() - 1)))
+
+# ---- drawing the moments, one after the other
+
+func _forget_drawings() -> void:
+	Comic.drafts.clear()
+	_states.clear()
+	_asked.clear()
+	if not picks.is_empty():
+		_fill()
+
+func _ask(i: int) -> void:
+	if Comic.drafts.has("draft-%d" % i):
+		return
+	_asked.erase(i)
+	_asked.push_front(i)
+	_draw_them()
+
+func _ask_for_all(these: Array) -> void:
+	_asked = these.filter(func(i: int) -> bool: return not Comic.drafts.has("draft-%d" % i))
+	_draw_them()
+
+func _show_on(i: int) -> void:
+	if not _cards.has(i) or not is_instance_valid(_cards[i]) or not Comic.drafts.has("draft-%d" % i):
+		return
+	var b: Button = _cards[i]
+	if b.has_node("Pic"):
+		(b.get_node("Pic") as TextureRect).texture = Comic.drafts["draft-%d" % i].small
+	else:
+		b.icon = Comic.drafts["draft-%d" % i].small
+
+func _draw_them() -> void:
+	if _drawing:
+		return
+	_drawing = true
+	while not _asked.is_empty() and not _gone and not working:
+		var i: int = _asked.pop_front()
+		var s := panel_of(i)
+		await _set_up(s)
+		if _gone:
+			break
+		var a := _stage.for_page()
+		var img := await _stage.wide_picture(DRAFT)
+		if _states.get(i) != s:  # who or where was changed meanwhile
+			if not _gone and _states.has(i) or i in picks or _cards.has(i):
+				_asked.append(i)
+			continue
+		var tex := ImageTexture.create_from_image(img)
+		var part := AtlasTexture.new()
+		part.atlas = tex
+		part.region = Rect2(DRAFT / 4.0, DRAFT / 4.0, DRAFT / 2.0, DRAFT / 2.0)
+		Comic.drafts["draft-%d" % i] = {about = a, tex = tex, small = part}
+		_show_on(i)
+		for f in picks.size():
+			if picks[f] == i:
+				Comic.frame(view.page, f).pic = "draft-%d" % i
+		view.queue_redraw()
+		await get_tree().process_frame
+	_drawing = false
+
+## A moment as a panel, the way main.gd keeps one, so that it can be opened and changed there.
+func panel_of(i: int) -> Dictionary:
+	if _states.has(i):
+		return _states[i]
+	var m: Dictionary = all[i]
+	var cast: Array = m.cast.filter(func(c: Dictionary) -> bool: return _key_of(plays.get(c.name, "")) != "" if plays.get(c.name, "") != "" else false).slice(0, 4)
+	var n := cast.size()
+	var spots: Array = {0: [], 1: [Vector2(0, 0)], 2: [Vector2(-0.48, 0), Vector2(0.48, 0)], 3: [Vector2(-0.62, 0), Vector2(0.62, 0), Vector2(0, -0.35)],
+		4: [Vector2(-0.35, 0.15), Vector2(0.4, 0.15), Vector2(-0.95, -0.4), Vector2(0.95, -0.4)]}[n]
+	var facing: bool = n > 1 and cast[0].does in ["attack", "shoot", "cast", "oops"]
+	if facing and cast[1].col < cast[0].col and n == 2:  # on the map the other one stood to the left
+		spots = [spots[1], spots[0]]
+	elif facing and n > 2:  # the one who does it against all the others
+		spots = [Vector2(-0.8, 0.1), Vector2(0.25, 0.1), Vector2(0.95, 0.0), Vector2(0.6, -0.55)].slice(0, n)
+	var people := []
+	for k in n:
+		var c: Dictionary = cast[k]
+		var key := _key_of(plays[c.name])
+		var spot: Vector2 = spots[k]
+		people.append({key = key, does = c.does, pose = "", mood = "", spot = spot, text = "", place = Vector2(clampf(0.5 + spot.x * 0.35, 0.24, 0.76), 0.13),
+			turn = (48.0 if spot.x < (spots[1] if k == 0 else spots[0]).x else -48.0) if facing else -spot.x * 26.0})
+	var w: Dictionary = places[m.map.n]
+	_states[i] = {street = w.place, light = w.light, view = {}, people = people}
+	return _states[i]
+
+## The panel on this page's own stage. Bodies stay for the next moment; the one not needed longest goes first.
+func _set_up(s: Dictionary) -> void:
+	var now: Array[Stage.Person] = []
+	for w: Dictionary in s.people:
+		var p: Stage.Person = null
+		for o in _bodies:
+			if o.key == w.key and not o in now:
+				p = o
+				break
+		if p == null:
+			p = await _body(w.key)
+			if p == null:
+				continue
+		_bodies.erase(p)
+		_bodies.append(p)
+		now.append(p)
+		if w.pose == "":
+			var has := p.hero.poses()
+			w.pose = has[0]
+			for r: String in ROLES[w.does] + ["Stand"]:
+				if r in has:
+					w.pose = r
+					break
+		if p.hero.small:
+			w.spot.y = maxf(w.spot.y, 0.35)
+	for o: Stage.Person in _bodies.duplicate():
+		if _bodies.size() > BODIES and not o in now:
+			_bodies.erase(o)
+			o.hero.queue_free()
+			o.balloon.queue_free()
+	for o in _bodies:
+		o.hero.visible = o in now
+		o.balloon.visible = o in now
+	_stage.people = now
+	if _stage.place != s.street:
+		_stage.go(s.street)
+	if _stage.lit != s.light:
+		_stage.relight(s.light)
+	for w: Dictionary in s.people:
+		for p in now:
+			if p.key == w.key and not p.has_meta("set"):
+				p.set_meta("set", true)
+				_stage.stand(p, w.spot, w.turn)
+				desk.wear(p.hero, w.pose, w.mood)
+				break
+	for p in now:
+		p.remove_meta("set")
+	if s.view.is_empty():
+		_stage.look(Stage.front())
+		_stage.everyone()
+		s.view = _stage.view.duplicate()
+	else:
+		_stage.look(s.view)
+
+func _body(key: String) -> Stage.Person:
+	await get_tree().process_frame
+	var h := Hero.load_file(desk._glb(key))
+	if h == null:
+		return null
+	h.hero_name = desk._title(key) if "~" in key else h.hero_name
+	var twin: Stage.Person = null
+	for o in _bodies:
+		if o.key == key:
+			twin = o
+	if twin:
+		h.share(twin.hero)
+	else:
+		h.soften()
+		if "~" in key:
+			await Paint.wear(h, Paint.clones()[desk._base(key)].colors, self)
+	var p := Stage.Person.new()
+	p.key = key
+	p.hero = h
+	_stage.bring(p)
+	return p
+
+# ---- keeping it
+
+func change() -> void:
+	if picks[view.chosen] < 0:
+		return
+	var f := view.chosen
+	if await _keep():
+		desk.pages.view.chosen = f
+		desk.pages.change()
+
+func save() -> void:
+	if picks.all(func(p: int) -> bool: return p < 0):
+		tell("There is no picture on the page yet.")
+	elif await _keep():
+		desk.show_tab("Pictures")
+		desk.tell("Your comic page is here. Tap a frame, then Change it, to add words.", 6)
+
+## The pictures large, among the kept panels, and the page among the pages. Then this one shuts.
+func _keep() -> bool:
+	if working:
+		return false
+	working = true
+	while _drawing:
+		await get_tree().process_frame
+	var page := Comic.fresh()
+	var old: Dictionary = desk.pages.view.page
+	if old.has("id") and old.frames.all(func(f: Dictionary) -> bool: return f.pic == ""):
+		page.id = old.id  # an empty page takes it
+	page.rtl = old.get("rtl", false)
+	page.paper = old.get("paper", "White")
+	page.layout = view.page.layout
+	page.cuts = view.page.cuts.duplicate(true)
+	var made := {}
+	var ok := true
+	for f in picks.size():
+		if picks[f] < 0:
+			continue
+		tell("Drawing picture %d of %d" % [f + 1, picks.size()], 0)
+		if not made.has(picks[f]):
+			var s := panel_of(picks[f])
+			await _set_up(s)
+			var a := _stage.for_page()
+			a.state = s.duplicate(true)
+			for w: Dictionary in a.state.people:
+				w.erase("does")
+			var img := await _stage.picture()
+			made[picks[f]] = Comic.keep_panel(await _stage.wide_picture(), img, a)
+			ok = ok and made[picks[f]] != ""
+		var to := Comic.frame(page, f)
+		var from := Comic.frame(view.page, f)
+		to.pic = made[picks[f]]
+		to.move = from.move
+		to.zoom = from.zoom
+	working = false
+	if not ok or not Comic.keep_page(page):
+		for id: String in made.values():
+			if id != "":
+				Comic.throw_panel(id)
+		_fill()
+		tell("It couldn't be kept. Is there room left?", 6)
+		return false
+	if page.id == old.get("id"):
+		desk.pages.view.page = page  # else the empty one would be written over it
+	desk.pages.go(page.id)
+	leave()
+	return true

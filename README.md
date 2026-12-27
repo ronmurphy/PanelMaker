@@ -7,6 +7,7 @@ A small app for making comic panels and comic pages with little clay-style chara
 - Pick a place and a light, set the camera, add speech balloons.
 - Clone a character: new colors, a new name.
 - Put saved panels together on a comic page, with many layouts and frame edges.
+- Make a comic page from a game night: Panel Maker reads a night saved by the Character Companion app, only when you ask, and picks its best moments.
 
 ## Get it
 On an Android phone or tablet, open [the newest version](https://github.com/ronmurphy/PanelMaker/releases/latest) and tap `PanelMaker.apk`. Android asks whether the browser may install apps: that is a setting for a grown-up. After that the app tells you itself when there is a newer version.
