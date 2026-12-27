@@ -10,7 +10,7 @@ A small app for making comic panels and comic pages with little clay-style chara
 - Make a comic from a game night, one page or many: Panel Maker reads a night saved by the Character Companion app, only when you ask, and picks its best moments, or takes all of them.
 
 ## Get it
-On an Android phone or tablet, open [the newest version](https://github.com/ronmurphy/PanelMaker/releases/latest) and tap `PanelMaker.apk`. Android asks whether the browser may install apps: that is a setting for a grown-up. After that the app tells you itself when there is a newer version.
+On an Android phone or tablet, open [the newest version](https://github.com/ronmurphy/PanelMaker/releases/latest) and tap `PanelMaker.apk`. Android asks whether the browser may install apps: that is a setting for a grown-up. After that the app tells you itself when there is a newer version. Google may ask to scan the app before it installs: tap "Scan app".
 
 ## The characters
 The app has no characters inside it. On the first start it shows who there is: tap a face, and they are downloaded and walk in. They come from [the characters release](https://github.com/ronmurphy/PanelMaker/releases/tag/characters), and can also be unzipped by hand and brought in with **Import a folder**. For grown-ups: the zombie has a torn shirt with a few ribs showing.

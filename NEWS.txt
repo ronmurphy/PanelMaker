@@ -1,1 +1,1 @@
-New: tap a picture on your comic page to change its scene or its words. And Android's Back button goes back one step instead of closing the app.
+Updates now open in Android's own Files app, and Panel Maker no longer needs permission to install apps.

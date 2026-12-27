@@ -1,10 +1,14 @@
 class_name Update
 extends Import
-## "A new Panel Maker is here": asked once when the app opens. Yes gets the APK, Tap to install hands it to Android, which asks
-## for itself (and the first time sends a grown-up to the setting that allows it). Not now: asked again a day later.
+## "A new Panel Maker is here": asked once when the app opens. Yes gets the APK and checks it, a copy goes into Download/Panel Maker,
+## and "Open the folder" shows it in Android's Files: a tap there installs it. The app never installs anything itself: with the
+## permission for that (REQUEST_INSTALL_PACKAGES) Google Play Protect calls an app harmful (DroidACP found out, and how to do it instead).
+## After the update both copies go. Not now: asked again a day later.
 
 const APK := "user://PanelMaker.apk"
 const LATER := "user://later.dat"  ## {version, at}
+const SHARED := "user://shared.dat"  ## {version, uri}: the copy in Download/Panel Maker
+const PAGE := "https://github.com/ronmurphy/PanelMaker/releases/latest"
 
 var news := {}  ## {version, size, sha256, notes}
 
@@ -23,6 +27,7 @@ static func newer(a: String, b: String) -> bool:
 ## Looks once, and asks when there is something.
 static func look(desk_: Control) -> void:
 	var web: Web = desk_.web
+	_tidy()
 	if not web.on or not (OS.has_feature("android") or web.trying):
 		return
 	var j := JSON.new()
@@ -87,25 +92,94 @@ func fetch() -> void:
 
 func ready_() -> void:
 	step = "asking"
-	_clear("Ready to install")
-	_small("Version %s. Your comics and characters stay." % news.version)
-	if not _allowed():
-		_small("The first time, Android asks to allow installing from Panel Maker. A grown-up can switch that on, then come back here and tap again.")
-	_choice("Tap to install", install, true)
+	var there := _share()
+	_clear("The new version is here!")
+	if there:
+		_small("1. Tap Open the folder.\n2. Tap the file there: %s\n3. Tap Update." % _file())
+		_small("The first time, Android asks to allow installing from Files. A grown-up can switch that on. Your comics and characters stay.")
+		_choice("Open the folder", open_folder, true)
+	else:
+		_small("On this device it comes from the Panel Maker page: download PanelMaker.apk there and tap it. Your comics and characters stay.")
+		_choice("Open the page", func() -> void: OS.shell_open(PAGE), true)
 	_choice("Later", leave)
 	place()
 
-func install() -> void:
-	desk.keep()
-	if OS.shell_open(ProjectSettings.globalize_path(APK)) != OK:
-		desk.tell("Android didn't open it. The new version is also on the Panel Maker page on GitHub.", 8)
+func _file() -> String:
+	return "PanelMaker-%s.apk" % news.version
 
-func _allowed() -> bool:
+## Android's Files, in the folder with nothing but the new version in it.
+func open_folder() -> void:
+	desk.keep()
+	if not OS.has_feature("android"):
+		return
+	if not _share():  # thrown away meanwhile, and no room for another
+		desk.tell("It isn't in the folder any more. Close the app, open it again and try once more.", 8)
+		return
+	var where: JavaObject = JavaClassWrapper.wrap("android.provider.DocumentsContract").buildDocumentUri("com.android.externalstorage.documents", "primary:Download/Panel Maker")
+	var wish: JavaObject = JavaClassWrapper.wrap("android.content.Intent").Intent("android.intent.action.VIEW")
+	wish.setDataAndType(where, "vnd.android.document/directory")
+	wish.addFlags(0x10000000)  # FLAG_ACTIVITY_NEW_TASK
+	Engine.get_singleton("AndroidRuntime").getApplicationContext().startActivity(wish)
+	if JavaClassWrapper.get_exception() != null:
+		desk.tell("Open your files app: it's in Download, Panel Maker, and is called %s." % _file(), 12)
+
+## A copy where people can get to it. Without a permission an app may add files to Download only since Android 10.
+func _share() -> bool:
 	if not OS.has_feature("android"):
 		return true
-	var app: JavaObject = Engine.get_singleton("AndroidRuntime").getApplicationContext()
-	var yes: Variant = app.getPackageManager().canRequestPackageInstalls()  # not there before Android 8
-	return JavaClassWrapper.get_exception() != null or (yes != null and int(yes) != 0)  # Godot gives a number here
+	var s := _shared()
+	if s.get("version") == news.version and _length(s.uri) == int(news.size):
+		return true
+	_unshare()
+	if JavaClassWrapper.wrap("android.os.Build$VERSION").SDK_INT < 29:
+		return false
+	var about: JavaObject = JavaClassWrapper.wrap("android.content.ContentValues").ContentValues()
+	about.put("_display_name", _file())
+	about.put("mime_type", "application/vnd.android.package-archive")
+	about.put("relative_path", "Download/Panel Maker")
+	var all: JavaObject = JavaClassWrapper.wrap("android.provider.MediaStore$Downloads").getContentUri("external")
+	var uri: JavaObject = Engine.get_singleton("AndroidRuntime").getApplicationContext().getContentResolver().insert(all, about)
+	if JavaClassWrapper.get_exception() != null or uri == null:
+		return false
+	var k := FileAccess.open(SHARED, FileAccess.WRITE)
+	if k:
+		k.store_var({version = news.version, uri = uri.toString()})
+		k.close()
+	var from := FileAccess.open(APK, FileAccess.READ)
+	var to := FileAccess.open(uri.toString(), FileAccess.WRITE)
+	while from and to and from.get_position() < from.get_length() and to.get_error() == OK:
+		to.store_buffer(from.get_buffer(1 << 20))
+	if to:
+		to.close()
+	if _length(uri.toString()) == int(news.size):
+		return true
+	_unshare()
+	return false
+
+static func _length(uri: String) -> int:
+	var f := FileAccess.open(uri, FileAccess.READ)
+	return f.get_length() if f else -1
+
+static func _shared() -> Dictionary:
+	var f := FileAccess.open(SHARED, FileAccess.READ)
+	var s: Variant = f.get_var() if f else null
+	return s if s is Dictionary and s.has_all(["version", "uri"]) else {}
+
+static func _unshare() -> void:
+	var s := _shared()
+	if s and OS.has_feature("android"):
+		Engine.get_singleton("AndroidRuntime").getApplicationContext().getContentResolver().delete(JavaClassWrapper.wrap("android.net.Uri").parse(s.uri), "", PackedStringArray())
+		JavaClassWrapper.get_exception()  # gone already
+	if FileAccess.file_exists(SHARED):
+		DirAccess.remove_absolute(SHARED)
+
+## Installed: neither copy is needed any more.
+static func _tidy() -> void:
+	var s := _shared()
+	if s and not newer(str(s.version), mine()):
+		_unshare()
+		if FileAccess.file_exists(APK):
+			DirAccess.remove_absolute(APK)
 
 func later() -> void:
 	var f := FileAccess.open(LATER, FileAccess.WRITE)
