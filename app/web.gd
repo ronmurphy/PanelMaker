@@ -14,6 +14,8 @@ const PART := "user://web.part"
 const ONE := "user://web.glb"
 const QUIET := 25.0  ## seconds without a byte: the download has broken off
 
+static var pauses := [1.0, 3.0, 5.0]  ## seconds until the list is asked for again
+
 var desk: Control  ## main.gd
 var from := FROM
 var on := true
@@ -57,7 +59,12 @@ func look() -> void:
 		return
 	looking = true
 	desk.far_changed()
+	var since := Time.get_ticks_msec()
 	var t := await text(from + "download/characters/characters.json")
+	for wait: float in pauses:  # right after the start there may be no internet yet
+		if t == "" and Time.get_ticks_msec() - since < 15000:
+			await get_tree().create_timer(wait).timeout
+			t = await text(from + "download/characters/characters.json")
 	looking = false
 	var was := people.map(func(p: Dictionary) -> String: return p.sha256)
 	if t != "" and _read(t):

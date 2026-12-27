@@ -129,11 +129,14 @@ func _ready() -> void:
 	_row.add_theme_constant_override("h_separation", 0)
 	_row.add_theme_constant_override("v_separation", 0)
 	add_child(_row)
-	_open.add_child(_button("Open hero files", pick_hero, true))
-	_open.add_child(_button("Import a folder", pick_folder, true))
-	var retry := _button("Get characters", func() -> void: web.look())
+	var retry := _button("Get characters", func() -> void:
+		await web.look()
+		if not web.here():
+			tell("No internet? Try again in a moment."), true)
 	retry.name = "Retry"
 	_open.add_child(retry)
+	_open.add_child(_button("Open hero files", pick_hero))
+	_open.add_child(_button("Import a folder", pick_folder))
 	add_child(_open)
 	_hello.add_theme_stylebox_override("normal", _flat(BAR, 22, 14))
 	_hello.add_theme_font_size_override("font_size", 18)
@@ -755,7 +758,7 @@ func _note(t: String) -> void:
 
 func _grid(kind: String, names: Array, now: String, do: Callable) -> void:
 	if names.is_empty():
-		_note("Open a hero file or a folder first.")
+		_note("Nobody is here yet. Get characters first.")
 		return
 	var g := GridContainer.new()
 	g.name = "Grid"
@@ -1160,6 +1163,8 @@ func _notification(what: int) -> void:
 		_back_frame = Engine.get_process_frames()
 	if what in [NOTIFICATION_APPLICATION_PAUSED, NOTIFICATION_APPLICATION_FOCUS_OUT, NOTIFICATION_WM_CLOSE_REQUEST]:
 		keep()
+	if what == NOTIFICATION_APPLICATION_RESUMED and _awake and not web.here():  # perhaps the internet was just switched on
+		web.look()
 	if what == NOTIFICATION_APPLICATION_PAUSED:
 		_left = Time.get_unix_time_from_system()
 	elif what == NOTIFICATION_APPLICATION_RESUMED and _left > 0 and absf(Time.get_unix_time_from_system() - _left) > 60:  # not after a look in the files
