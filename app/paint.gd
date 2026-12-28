@@ -3,7 +3,8 @@ extends RefCounted
 ## Other colours for a hero, without another file: every hero is painted from a few plain colours, and the file says which of them make
 ## up which part ("parts": {"Hair": ["b9bdc6", ...], ...}, the main one first). A part gets a new main colour; its other shades follow.
 
-## Ready-made colours, by what a part is made of; ROLES says which of these a hero's own parts take. A part that isn't here stays as made.
+## Ready-made colours, by what a part is made of; ROLES says which of these a hero's own parts take. A part that isn't here stays as made,
+## and one with a colour of its own is written with its name (Claws).
 const PALETTES := {
 	"Evil": {skin = "b9a3ad", hair = "26222e", armor = "3a3440", cloak = "7a1220", clothes = "5a0e1a", shirt = "3a2a34", leather = "2c2226", metal = "9a9aa6", glow = "ff3a2a", eyes = "ff3020", bones = "5a4a56", fur = "2c2732", white = "6a5f70", dark = "1c1822", orange = "7a1220"},
 	"Frost": {skin = "a9c4dc", hair = "eaf6ff", armor = "8fb4d6", cloak = "3f7fb5", clothes = "5f8fba", shirt = "c4dcee", leather = "4a5a70", metal = "dfeaf5", glow = "9af0ff", eyes = "6fe0ff", bones = "bfe0f2", fur = "8fb8dc", white = "f2faff", dark = "4a6f96", orange = "9fd0ee"},
@@ -11,9 +12,10 @@ const PALETTES := {
 	"Ember": {skin = "9a5a3c", hair = "d8491c", armor = "4a3a38", cloak = "b5461a", clothes = "8a3416", shirt = "e0a050", leather = "3a2420", metal = "f0b040", glow = "ff9020", eyes = "ffb020", bones = "4a3430", fur = "d8491c", white = "ffd9a0", dark = "3a2420", orange = "ff9a30"},
 	"Royal": {skin = "e0ab88", hair = "d9b25a", armor = "d8d4e2", cloak = "5a2a86", clothes = "4a2478", shirt = "efe6f6", leather = "5a3a24", metal = "f0c75a", glow = "c070ff", eyes = "a45ae0", bones = "f0cf6a", fur = "d9b25a", white = "fff6e6", dark = "5a2a86", orange = "d9b25a"},
 	"Stone": {skin = "9a9790", hair = "b5b2aa", armor = "807d77", cloak = "6c6963", clothes = "6c6963", shirt = "8d8a83", leather = "55524d", metal = "a09d95", glow = "d8d5cc", eyes = "d0cdc4", bones = "a8a59d", fur = "9a9790", white = "c2bfb8", dark = "5c5954", orange = "85827b"},
+	"Polar": {hair = "eef1f4", armor = "dfe5eb", cloak = "7f97ad", clothes = "a9bccb", shirt = "f4f1ea", leather = "8d7c6c", glow = "bfeaff", bones = "f0ede4", fur = "eceff2", white = "fbfaf6", orange = "d8ccba", dark = "a9b1ba", Claws = "2a2d33"},  # skin, eyes and steel stay
 }
 const ROLES := {Skin = "skin", Hair = "hair", Armor = "armor", Cloak = "cloak", Hood = "cloak", Cloth = "cloak", Clothes = "clothes", Vest = "clothes", Book = "clothes", Scabbard = "clothes", Shirt = "shirt",
-	Leather = "leather", Boots = "leather", Pants = "leather", Ears = "clothes", Metal = "metal", Gold = "metal", Glow = "glow", Eyes = "eyes", Bones = "bones", Horns = "bones", Antlers = "bones", Leaves = "cloak", Headband = "cloak", Panel = "dark", Trim = "metal", Joints = "dark", Belly = "shirt", Fins = "orange", Bolt = "glow", Fur = "fur", White = "white", Dark = "dark", Orange = "orange"}
+	Leather = "leather", Boots = "leather", Pants = "leather", Ears = "clothes", Metal = "metal", Gold = "metal", Glow = "glow", Eyes = "eyes", Bones = "bones", Horns = "bones", Antlers = "bones", Leaves = "cloak", Headband = "cloak", Panel = "dark", Trim = "metal", Joints = "dark", Belly = "shirt", Fins = "orange", Bolt = "glow", Fur = "fur", White = "white", Dark = "dark", Orange = "orange", Muzzle = "orange", Feathers = "fur", Face = "orange", Beak = "metal", Claws = "dark", Scar = "glow"}
 const CLONES := "user://clones.dat"
 
 ## The parts of a hero one can paint; "_" holds colours that always stay (a cat's nose).
@@ -23,7 +25,8 @@ static func names(parts: Dictionary) -> Array:
 static func palette(name_: String, parts: Dictionary) -> Dictionary:
 	var to := {}
 	for n: String in names(parts):
-		var c: String = PALETTES.get(name_, {}).get(ROLES.get(n, ""), "")
+		var all: Dictionary = PALETTES.get(name_, {})
+		var c: String = all.get(n, all.get(ROLES.get(n, ""), ""))
 		if c != "":
 			to[n] = Color(c)
 	return to
@@ -201,7 +204,7 @@ static func wear(h: Hero, to: Dictionary, by: Node, side := 0, again := false) -
 		if to.is_empty():
 			m.mesh = old
 			continue
-		var cat := h.small and m.name == "Body"
+		var cat := h.painted and m.name == "Body"
 		var made: ArrayMesh = null
 		var mats := []
 		var arrays := []

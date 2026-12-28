@@ -161,7 +161,7 @@ func _look() -> void:
 	if hero == null:
 		return
 	var tall := hero.height * (1.22 if not hero.small else 1.35)
-	var wide := hero.height * 1.22
+	var wide := hero.height * (1.22 if not hero.beast else 1.6)
 	var a := _frame.size.x / maxf(_frame.size.y, 1)
 	var far := maxf(tall, wide / a) * 0.5 / tan(deg_to_rad(_cam.fov * 0.5))
 	var t := deg_to_rad(_turn)
@@ -270,6 +270,8 @@ func _try_on(h: Hero) -> Dictionary:
 	h.pose(h.poses()[0])
 	var k := h.height / 1.08
 	c.look_at_from_position(Vector3(0.2, 0.62, 2.5) * k if h.small else Vector3(0.22, 0.90, 1.85) * k, Vector3(0, 0.5 if h.small else 0.76, 0) * k)
+	if h.beast:
+		h.before_face(c, 1.3)
 	var got := {}
 	OS.low_processor_usage_mode = false
 	for n: String in ["As made"] + Paint.PALETTES.keys():

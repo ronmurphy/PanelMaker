@@ -970,7 +970,12 @@ func _cell(t: String, pic: Texture2D, on: bool, do: Callable) -> void:
 		var high := 12 if b.size.x >= 54 else 11
 		while high > 9 and f.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, high).x > b.size.x - 2:  # "Barbarian" is a little wider than a face
 			high -= 1
-		b.draw_string(f, Vector2(1, 58), t, HORIZONTAL_ALIGNMENT_CENTER, b.size.x - 2, high, ink))
+		if " " in t and f.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, high).x > b.size.x - 2:  # "Polar Owlbear": the last word goes below
+			var cut := t.rfind(" ")
+			b.draw_string(f, Vector2(1, 52), t.left(cut), HORIZONTAL_ALIGNMENT_CENTER, b.size.x - 2, 10, ink)
+			b.draw_string(f, Vector2(1, 62), t.substr(cut + 1), HORIZONTAL_ALIGNMENT_CENTER, b.size.x - 2, 10, ink)
+		else:
+			b.draw_string(f, Vector2(1, 58), t, HORIZONTAL_ALIGNMENT_CENTER, b.size.x - 2, high, ink))
 	_row.add_child(b)
 
 func choose(i: int) -> void:
@@ -1045,9 +1050,9 @@ static func _still_here(people: Array) -> Array:
 		p.key = _any_style(p.key)
 	return people.filter(func(p: Dictionary) -> bool: return p.key != "")
 
-## Joking, Every day or Boss fight, for the chosen one. A cat has one body only.
+## Joking, Every day or Boss fight, for the chosen one. A cat or a wolf has one body only.
 func _styles() -> void:
-	if stage.hero == null or stage.hero.small:
+	if stage.hero == null or stage.hero.small or stage.hero.beast:
 		return
 	var g := GridContainer.new()
 	g.name = "Styles"
@@ -1155,8 +1160,8 @@ func _join_in(p: Stage.Person) -> void:
 	if p.hero.small:  # a cat sits in front of the others
 		free = [Vector2(0.2, 0.42), Vector2(-0.2, 0.42), Vector2(0.55, 0.42), Vector2(-0.55, 0.42), Vector2(0, 0.42), Vector2(0.85, 0.3)]
 	for s: Vector2 in free:
-		if stage.people.all(func(o: Stage.Person) -> bool: return o.spot.distance_to(s) > (0.3 if p.hero.small or o.hero.small else 0.44)):
-			p.spot = stage.clear(s, Stage.BODY, [])  # nor in a table
+		if stage.people.all(func(o: Stage.Person) -> bool: return o.spot.distance_to(s) > (0.3 if p.hero.small or o.hero.small else 0.44 + p.hero.wide + o.hero.wide)):
+			p.spot = stage.clear(s, Stage.BODY + p.hero.wide, [])  # nor in a table
 			p.turn = -s.x * 32
 			break
 	stage.bring(p)
@@ -1653,6 +1658,8 @@ func _small_pictures(h: Hero, key: String, only_face := false) -> void:
 		wear(h, p, "")
 		chair.node.visible = p == "Chair"
 		c.look_at_from_position(Vector3(0.95, 0.85, 2.9) * k, Vector3(0, 0.62, 0) * k)
+		if h.beast:  # more from the side: it is long
+			c.look_at_from_position(Vector3(1.95, 1.05, 2.3) * k, Vector3(0, 0.5, 0) * k)
 		if p == "Sleep":  # from the side, a little from above
 			c.look_at_from_position(Vector3(2.4, 1.5, 1.3) * k, Vector3(0, 0.13, 0))
 		mine["pose:" + p] = await _shot(v)
@@ -1660,6 +1667,8 @@ func _small_pictures(h: Hero, key: String, only_face := false) -> void:
 	for f: String in ["Calm"] if only_face else _moods(h).keys():
 		wear(h, h.poses()[0], f)
 		c.look_at_from_position(Vector3(0.2, 0.82, 1.75) * k if h.small else Vector3(0.16, 0.95, 1.25) * k, Vector3(0, 0.69 if h.small else 0.88, 0) * k)
+		if h.beast:
+			h.before_face(c)
 		mine["face:" + f] = await _shot(v)
 	if not only_face:
 		pics[key] = mine

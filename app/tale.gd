@@ -5,13 +5,15 @@ extends Control
 
 const FOLDER := "user://nights.dat"  ## the folder with the nights, chosen once
 const ROLES := {  # what somebody does in a moment -> the poses for it, the best one first
-	attack = ["SwordUp", "Attack", "Aim", "Sling", "Cast", "Point", "Threaten", "Reach", "Paw"], shoot = ["Aim", "Sling", "Attack", "SwordUp", "Threaten", "Reach", "Paw"],
-	cast = ["Cast", "Point", "SwordUp", "Aim", "Threaten", "Groan", "Paw"], hurt = ["Hurt", "LookAside"], down = ["Hurt", "Sit"],
-	guard = ["Guard", "Threaten", "Stand", "Tilt"], threat = ["Threaten", "Attack", "Reach", "Guard", "Point"], cheer = ["Cheer", "Laugh", "Paw"],
+	attack = ["Bite", "SwordUp", "Attack", "Aim", "Sling", "Cast", "Point", "Threaten", "Reach", "Paw"], shoot = ["Aim", "Sling", "Attack", "SwordUp", "Threaten", "Reach", "Paw"],
+	cast = ["Cast", "Howl", "Roar", "Point", "SwordUp", "Aim", "Threaten", "Groan", "Paw"], hurt = ["Hurt", "LookAside"], down = ["Sleep", "Hurt", "Sit"],
+	guard = ["Guard", "Threaten", "Stand", "Tilt"], threat = ["Threaten", "Roar", "Attack", "Reach", "Guard", "Point"], cheer = ["Cheer", "Howl", "Laugh", "Paw"],
 	walk = ["Walk", "Shamble", "Sit"], talk = ["Laugh", "Wave", "Stand", "Tilt"], oops = ["Shy", "Hurt", "LookAside"]}
 const MONSTERS := ["Goblin", "Bandit", "Skeleton", "Zombie"]
+const BEASTS := ["Owlbear", "Wolf", "Dire Wolf", "Winter Wolf", "Calico", "Ginger"]  ## nobody's stand-in, but for their own kind
 const FOLK := ["Tinkerer", "Dragonborn"]  ## no one's stand-in while there are others: a robot and a dragon
-const KINDS := {undead = ["Skeleton", "Zombie"], humanoid = ["Bandit", "Goblin"], fey = ["Goblin", "Bandit"], fiend = ["Zombie", "Goblin"]}
+const KINDS := {undead = ["Skeleton", "Zombie"], humanoid = ["Bandit", "Goblin"], fey = ["Goblin", "Bandit"], fiend = ["Zombie", "Goblin"],
+	beast = ["Wolf", "Dire Wolf"], monstrosity = ["Owlbear", "Dire Wolf", "Winter Wolf"]}
 const BODIES := 7  ## read and waiting, at most: each takes much of a phone's memory
 const DRAFT := 900
 const DRAFTS := 12  ## large ones at a time; every moment keeps a small one
@@ -351,7 +353,7 @@ func _find_players() -> void:
 	for c: String in clones:
 		if desk._any_style(c) != "":
 			here[Nights.plain(clones[c].name)] = c
-	var heroes := here.values().filter(func(k: String) -> bool: return not k in MONSTERS + FOLK and not "~" in k and not k in ["Calico", "Ginger"])
+	var heroes := here.values().filter(func(k: String) -> bool: return not k in MONSTERS + FOLK + BEASTS and not "~" in k)
 	var spare := heroes.filter(func(k: String) -> bool: return k in Nights.CLASSES) + heroes.filter(func(k: String) -> bool: return not k in Nights.CLASSES)
 	if spare.is_empty():
 		spare = here.values().filter(func(k: String) -> bool: return k in FOLK)
@@ -422,10 +424,12 @@ static func _named(n: String, c: Dictionary, these: Dictionary) -> String:
 	if c.hero:
 		return these.get(first, "")
 	var key := ""
+	var long := 2
 	var words: PackedStringArray = (n + " " + c.art).to_lower().replace("_", " ").replace("(", " ").replace(")", " ").split(" ")
 	for h: String in these:
-		if h.length() > 2 and (h in me or h in Nights.plain(c.art)) and (not h.capitalize() in Nights.CLASSES or h in words):  # a monkey is no monk
+		if h.length() > long and (h in me or h in Nights.plain(c.art)) and (not h.capitalize() in Nights.CLASSES or h in words):  # a monkey is no monk
 			key = these[h]
+			long = h.length()  # a dire wolf is more than a wolf
 	return key
 
 ## This page thought of these colours, not the player.
@@ -1079,6 +1083,7 @@ func panel_of(i: int) -> Dictionary:
 ## The panel on this page's own stage. Bodies stay for the next moment; the one not needed longest goes first.
 func _set_up(s: Dictionary) -> void:
 	var now: Array[Stage.Person] = []
+	var falls := []
 	for w: Dictionary in s.people:
 		var p: Stage.Person = null
 		for o in _bodies:
@@ -1099,6 +1104,9 @@ func _set_up(s: Dictionary) -> void:
 				if r in has:
 					w.pose = r
 					break
+			if w.pose == "Sleep":  # hurt, not napping
+				falls.append(w)
+				w.mood = "Sad" if desk._moods(p.hero).has("Sad") else ""
 		if p.hero.small:
 			w.spot.y = maxf(w.spot.y, 0.35)
 	for o: Stage.Person in _bodies.duplicate():
@@ -1113,18 +1121,28 @@ func _set_up(s: Dictionary) -> void:
 	_stage.go_as(s)
 	if _stage.lit != s.light:
 		_stage.relight(s.light)
+	var lying := []
 	for w: Dictionary in s.people:
 		for p in now:
 			if p.key == w.key and not p.has_meta("set"):
 				p.set_meta("set", true)
+				p.pose = w.pose
 				_stage.stand(p, w.spot, w.turn)
 				desk.wear(p.hero, w.pose, w.mood)
+				if w in falls:
+					lying.append([p, w])
 				break
 	for p in now:
 		p.remove_meta("set")
+	for l: Array in lying:  # who is down lies on the floor, once all the others stand
+		_stage.lie(l[0])
+		l[1].spot = l[0].spot
+		l[1].turn = l[0].turn
 	if s.view.is_empty():
 		_stage.look(Stage.front())
 		_stage.everyone()
+		if now.size() == 1 and now[0].pose == "Sleep":  # nobody stands: down to them
+			_stage.look({side = 6.0, up = 12.0, far = 2.9, at = Vector3(_stage.view.at.x, 0.4, now[0].spot.y)})
 		s.view = _stage.view.duplicate()
 	else:
 		_stage.look(s.view)

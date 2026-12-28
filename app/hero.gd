@@ -9,6 +9,9 @@ var faces := {}  ## "eyes" -> {"open": MeshInstance3D, ...}
 var pose_faces := {}  ## "Stand" -> ["open", "normal", "normal"]
 var moods := {}  ## faces of its own ("Meow" -> ["open", "", "o"]); empty: the ones everybody has
 var small := false  ## a cat
+var painted := false  ## its colours are on the points, tuft by tuft: an owlbear (as the cats' and the wolves')
+var beast := false  ## on four legs, its head in front: a wolf
+var wide := 0.0  ## so much wider than a hero, to each side (metres): others keep off that much more
 var away := {}  ## "Aim" -> the parts that pose leaves out (an arrow, a shut book's pages)
 var _parts := {}  ## those parts: name -> MeshInstance3D
 var height := 1.0
@@ -128,6 +131,9 @@ func _take(scene: Node, state: GLTFState) -> bool:
 			height = float(x.get("height", 1.0))
 			moods = JSON.parse_string(x.get("moods", "{}"))
 			small = x.get("kind", "") == "cat"
+			beast = x.get("kind", "") == "beast"
+			painted = int(x.get("painted", 0)) == 1 or small or beast
+			wide = float(x.get("wide", 0.0))
 			away = JSON.parse_string(x.get("away", "{}"))
 			parts = JSON.parse_string(x.get("parts", "{}"))
 	if pose_faces.is_empty():
@@ -285,6 +291,12 @@ func mouth_place() -> Vector3:
 	var one: MeshInstance3D = m.get("grin", m.values()[0])
 	var b := skeleton.find_bone("Head")
 	return skeleton.global_transform * skeleton.get_bone_global_pose(b) * skeleton.get_bone_global_rest(b).affine_inverse() * one.mesh.get_aabb().get_center()
+
+## The camera before a beast's head, for its face pictures (it stands at the middle, looking ahead).
+func before_face(c: Camera3D, far := 1.0) -> void:
+	var s := height / 0.82
+	var at := bone_place("Head") + Vector3(0, 0.05, 0.05) * s
+	c.look_at_from_position(at + Vector3(0.34, 0.06, 1.05) * s * far, at)
 
 ## Clay lets a little light in: the shade begins softly and the dents are shallow.
 func soften(dents := 0.55) -> void:

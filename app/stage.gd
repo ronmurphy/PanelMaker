@@ -443,32 +443,36 @@ func take_pose(p: Person, pose: String) -> bool:
 		p.pose = pose
 		if its:
 			stand(p, its.spot, its.turn)
-		else:  # on the floor, seen from the side, and nothing and nobody stands before them
-			var turned := 72.0 if p.spot.x <= 0 else -72.0
-			var long := _long.bind(turned)
-			var spot := p.spot
-			for t in things:
-				if t.under == null and not t.kind in Thing.OPEN and Thing.out_of(long.call(p.spot), t.corners()) != Vector2.ZERO:
-					spot.y = maxf(spot.y, t.spot.y + 0.5)
-			for o in people:
-				if o != p and o.on == null and Thing.out_of(long.call(p.spot), _body(o, o.spot)) != Vector2.ZERO:
-					spot.y = maxf(spot.y, o.spot.y + 0.35)
-			stand(p, _pushed(spot, long, _in_the_way([p]), SPOTS.grow_individual(-0.35, 0, -0.35, 0)), turned)  # head and feet stay on the map
+		else:
+			lie(p)
 		return true
 	p.pose = pose
 	if before:  # up, and a step away from it: ahead of a chair, beside a bed
 		var a := deg_to_rad(before.turn)
-		var d := Vector2(sin(a), cos(a)) * (before.ground().end.y + BODY + 0.04) if before.kind in Thing.SEATS else Vector2(cos(a), -sin(a)) * (before.ground().end.x + BODY + 0.04)
+		var d := Vector2(sin(a), cos(a)) * (before.ground().end.y + BODY + p.hero.wide + 0.04) if before.kind in Thing.SEATS else Vector2(cos(a), -sin(a)) * (before.ground().end.x + BODY + p.hero.wide + 0.04)
 		if d.y < 0 and before.kind in Thing.BEDS:
 			d = -d  # on the reader's side
 		if not SPOTS.has_point(before.spot + d) and SPOTS.has_point(before.spot - d):
 			d = -d
-		stand(p, clear(before.spot + d, BODY, [p]), 0.0 if lay else p.turn)
+		stand(p, clear(before.spot + d, BODY + p.hero.wide, [p]), 0.0 if lay else p.turn)
 	elif lay:
 		stand(p, p.spot, 0.0)
 	else:
 		stand(p, p.spot, p.turn)
 	return true
+
+## Somebody (in the pose Sleep) lies down on the floor where they are: seen from the side, and nothing and nobody stands before them.
+func lie(p: Person) -> void:
+	var turned := 72.0 if p.spot.x <= 0 else -72.0
+	var long := _long.bind(turned, p.hero.wide)
+	var spot := p.spot
+	for t in things:
+		if t.under == null and not t.kind in Thing.OPEN and Thing.out_of(long.call(p.spot), t.corners()) != Vector2.ZERO:
+			spot.y = maxf(spot.y, t.spot.y + 0.5)
+	for o in people:
+		if o != p and o.on == null and Thing.out_of(long.call(p.spot), _body(o, o.spot)) != Vector2.ZERO:
+			spot.y = maxf(spot.y, o.spot.y + 0.35)
+	stand(p, _pushed(spot, long, _in_the_way([p]), SPOTS.grow_individual(-0.35, 0, -0.35, 0)), turned)  # head and feet stay on the map
 
 ## The place nearest to this one where somebody (or something round) so big doesn't stand in an object; the same one when there is none.
 func clear(at: Vector2, r: float, but: Array) -> Vector2:
@@ -495,12 +499,19 @@ static func _bounds(pts: PackedVector2Array) -> Array:
 
 ## The floor somebody takes up.
 func _body(p: Person, at: Vector2, r := NEAR) -> PackedVector2Array:
-	return _long(at, p.turn) if p.pose == "Sleep" else _round_one(at, minf(r, CAT) if p.hero.small else r)
+	return _long(at, p.turn, p.hero.wide) if p.pose == "Sleep" else _four(at, p.turn, p.hero.height, minf(r, CAT)) if p.hero.beast else _round_one(at, minf(r, CAT) if p.hero.small else r + p.hero.wide)
+
+## Standing on four legs: as long as it is, from its nose to where the tail begins.
+static func _four(at: Vector2, turned: float, high: float, r := CAT) -> PackedVector2Array:
+	var pts := PackedVector2Array()
+	for c: Vector2 in [Vector2(-0.10 * high - r, -0.40 * high - r), Vector2(0.10 * high + r, -0.40 * high - r), Vector2(0.10 * high + r, 0.55 * high + r), Vector2(-0.10 * high - r, 0.55 * high + r)]:
+		pts.append(at + c.rotated(-deg_to_rad(turned)))
+	return pts
 
 ## Lying down.
-static func _long(at: Vector2, turned: float) -> PackedVector2Array:
+static func _long(at: Vector2, turned: float, wide := 0.0) -> PackedVector2Array:
 	var pts := PackedVector2Array()
-	for c: Vector2 in [Vector2(-0.18, -0.6), Vector2(0.18, -0.6), Vector2(0.18, 0.55), Vector2(-0.18, 0.55)]:
+	for c: Vector2 in [Vector2(-0.18 - wide, -0.6), Vector2(0.18 + wide, -0.6), Vector2(0.18 + wide, 0.55), Vector2(-0.18 - wide, 0.55)]:
 		pts.append(at + c.rotated(-deg_to_rad(turned)))
 	return pts
 
@@ -543,7 +554,7 @@ func walk(p: Person, spot: Vector2, turn: float) -> void:
 	elif spot.is_equal_approx(p.spot) and p.pose != "Sleep":  # only turned round
 		stand(p, spot, turn)
 	else:
-		stand(p, _towards(p.spot, spot, _long.bind(turn) if p.pose == "Sleep" else _round_one.bind(BODY), _in_the_way([p]), SPOTS), turn)
+		stand(p, _towards(p.spot, spot, _long.bind(turn, p.hero.wide) if p.pose == "Sleep" else _four.bind(turn, p.hero.height) if p.hero.beast else _round_one.bind(BODY + p.hero.wide), _in_the_way([p]), SPOTS), turn)
 
 static func _round_one(s: Vector2, r := BODY) -> PackedVector2Array:
 	var pts := PackedVector2Array()
@@ -671,7 +682,7 @@ func everyone() -> void:
 	var a := INF
 	var b := -INF
 	for p in people:
-		var lies := 0.32 * absf(sin(deg_to_rad(p.turn))) if p.pose == "Sleep" else 0.0
+		var lies := (0.32 if p.pose == "Sleep" else 0.30 * p.hero.height if p.hero.beast else 0.0) * absf(sin(deg_to_rad(p.turn)))
 		a = minf(a, p.spot.x - lies)
 		b = maxf(b, p.spot.x + lies)
 	var wide := size.x / maxf(size.y, 1)
