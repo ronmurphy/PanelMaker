@@ -5,15 +5,15 @@ extends Control
 
 const FOLDER := "user://nights.dat"  ## the folder with the nights, chosen once
 const ROLES := {  # what somebody does in a moment -> the poses for it, the best one first
-	attack = ["Bite", "SwordUp", "Attack", "Aim", "Sling", "Cast", "Point", "Threaten", "Reach", "Paw"], shoot = ["Aim", "Sling", "Attack", "SwordUp", "Threaten", "Reach", "Paw"],
-	cast = ["Cast", "Howl", "Roar", "Point", "SwordUp", "Aim", "Threaten", "Groan", "Paw"], hurt = ["Hurt", "LookAside"], down = ["Sleep", "Hurt", "Sit"],
+	attack = ["Bite", "SwordUp", "Attack", "Aim", "Sling", "Cast", "Point", "Threaten", "Reach", "Paw"], shoot = ["Aim", "Sling", "Attack", "SwordUp", "Breath", "Threaten", "Reach", "Paw"],
+	cast = ["Cast", "Howl", "Roar", "Point", "SwordUp", "Aim", "Breath", "Threaten", "Groan", "Paw"], hurt = ["Hurt", "LookAside"], down = ["Sleep", "Hurt", "Sit"],
 	guard = ["Guard", "Threaten", "Stand", "Tilt"], threat = ["Threaten", "Roar", "Attack", "Reach", "Guard", "Point"], cheer = ["Cheer", "Howl", "Laugh", "Paw"],
-	walk = ["Walk", "Shamble", "Sit"], talk = ["Laugh", "Wave", "Stand", "Tilt"], oops = ["Shy", "Hurt", "LookAside"]}
+	walk = ["Walk", "Shamble", "Jump", "Sit"], talk = ["Laugh", "Wave", "Stand", "Tilt"], oops = ["Shy", "Hurt", "LookAside"]}
 const MONSTERS := ["Goblin", "Bandit", "Skeleton", "Zombie"]
-const BEASTS := ["Owlbear", "Wolf", "Dire Wolf", "Winter Wolf", "Calico", "Ginger"]  ## nobody's stand-in, but for their own kind
+const BEASTS := ["Owlbear", "Wolf", "Dire Wolf", "Winter Wolf", "Mimic", "Red Dragon Wyrmling", "Calico", "Ginger"]  ## nobody's stand-in, but for their own kind
 const FOLK := ["Tinkerer", "Dragonborn"]  ## no one's stand-in while there are others: a robot and a dragon
 const KINDS := {undead = ["Skeleton", "Zombie"], humanoid = ["Bandit", "Goblin"], fey = ["Goblin", "Bandit"], fiend = ["Zombie", "Goblin"],
-	beast = ["Wolf", "Dire Wolf"], monstrosity = ["Owlbear", "Dire Wolf", "Winter Wolf"]}
+	beast = ["Wolf", "Dire Wolf"], monstrosity = ["Owlbear", "Dire Wolf", "Winter Wolf"], dragon = ["Red Dragon Wyrmling"]}
 const BODIES := 7  ## read and waiting, at most: each takes much of a phone's memory
 const DRAFT := 900
 const DRAFTS := 12  ## large ones at a time; every moment keeps a small one

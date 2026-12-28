@@ -292,6 +292,13 @@ func mouth_place() -> Vector3:
 	var b := skeleton.find_bone("Head")
 	return skeleton.global_transform * skeleton.get_bone_global_pose(b) * skeleton.get_bone_global_rest(b).affine_inverse() * one.mesh.get_aabb().get_center()
 
+## How high off the floor it is in this pose: a dragon that flies, a chest that jumps.
+func aloft() -> float:
+	var low := INF
+	for b in ["LeftHand", "RightHand", "LeftFoot", "RightFoot"]:
+		low = minf(low, bone_place(b).y)
+	return maxf(0.0, low - 0.1 * height)
+
 ## The camera before a beast's head, for its face pictures (it stands at the middle, looking ahead).
 func before_face(c: Camera3D, far := 1.0) -> void:
 	var s := height / 0.82

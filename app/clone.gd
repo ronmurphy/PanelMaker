@@ -206,6 +206,7 @@ func _card(to: Control, t: String, pic: Texture2D, on: bool, do: Callable) -> Bu
 	for s in ["normal", "hover", "pressed", "hover_pressed"]:
 		b.add_theme_stylebox_override(s, desk._flat(desk.GOLD if "pressed" in s else desk.CARD, 12, 5))
 	to.add_child(b)
+	b.custom_minimum_size.y += desk.fit_name(b, 66, 13)
 	return b
 
 ## Another hero to clone.

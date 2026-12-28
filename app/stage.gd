@@ -499,12 +499,12 @@ static func _bounds(pts: PackedVector2Array) -> Array:
 
 ## The floor somebody takes up.
 func _body(p: Person, at: Vector2, r := NEAR) -> PackedVector2Array:
-	return _long(at, p.turn, p.hero.wide) if p.pose == "Sleep" else _four(at, p.turn, p.hero.height, minf(r, CAT)) if p.hero.beast else _round_one(at, minf(r, CAT) if p.hero.small else r + p.hero.wide)
+	return _long(at, p.turn, p.hero.wide) if p.pose == "Sleep" else _four(at, p.turn, p.hero.height, p.hero.wide, minf(r, CAT)) if p.hero.beast else _round_one(at, minf(r, CAT) if p.hero.small else r + p.hero.wide)
 
 ## Standing on four legs: as long as it is, from its nose to where the tail begins.
-static func _four(at: Vector2, turned: float, high: float, r := CAT) -> PackedVector2Array:
+static func _four(at: Vector2, turned: float, high: float, wide := 0.0, r := CAT) -> PackedVector2Array:
 	var pts := PackedVector2Array()
-	for c: Vector2 in [Vector2(-0.10 * high - r, -0.40 * high - r), Vector2(0.10 * high + r, -0.40 * high - r), Vector2(0.10 * high + r, 0.55 * high + r), Vector2(-0.10 * high - r, 0.55 * high + r)]:
+	for c: Vector2 in [Vector2(-0.10 * high - wide - r, -0.40 * high - r), Vector2(0.10 * high + wide + r, -0.40 * high - r), Vector2(0.10 * high + wide + r, 0.55 * high + r), Vector2(-0.10 * high - wide - r, 0.55 * high + r)]:
 		pts.append(at + c.rotated(-deg_to_rad(turned)))
 	return pts
 
@@ -554,7 +554,7 @@ func walk(p: Person, spot: Vector2, turn: float) -> void:
 	elif spot.is_equal_approx(p.spot) and p.pose != "Sleep":  # only turned round
 		stand(p, spot, turn)
 	else:
-		stand(p, _towards(p.spot, spot, _long.bind(turn, p.hero.wide) if p.pose == "Sleep" else _four.bind(turn, p.hero.height) if p.hero.beast else _round_one.bind(BODY + p.hero.wide), _in_the_way([p]), SPOTS), turn)
+		stand(p, _towards(p.spot, spot, _long.bind(turn, p.hero.wide) if p.pose == "Sleep" else _four.bind(turn, p.hero.height, p.hero.wide) if p.hero.beast else _round_one.bind(BODY + p.hero.wide), _in_the_way([p]), SPOTS), turn)
 
 static func _round_one(s: Vector2, r := BODY) -> PackedVector2Array:
 	var pts := PackedVector2Array()
@@ -682,7 +682,7 @@ func everyone() -> void:
 	var a := INF
 	var b := -INF
 	for p in people:
-		var lies := (0.32 if p.pose == "Sleep" else 0.30 * p.hero.height if p.hero.beast else 0.0) * absf(sin(deg_to_rad(p.turn)))
+		var lies := (0.32 if p.pose == "Sleep" else 0.30 * p.hero.height if p.hero.beast else 0.0) * absf(sin(deg_to_rad(p.turn))) + (p.hero.wide if p.hero.beast else 0.0)
 		a = minf(a, p.spot.x - lies)
 		b = maxf(b, p.spot.x + lies)
 	var wide := size.x / maxf(size.y, 1)

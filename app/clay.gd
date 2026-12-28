@@ -373,6 +373,8 @@ func thing(kind: String, tall := 0.0) -> void:
 				for i in 6:
 					var w := PI * (i + 0.5) / 6
 					box(Vector3(x, 0.37 + sin(w) * 0.195, cos(w) * 0.205), Vector3(0.075, 0.125, 0.045), 0.015, IRON, Vector3.ZERO, 0.0, Basis(Vector3.RIGHT, PI - w), 2.2, 9.0, 16)
+			for d: Vector3 in [Vector3(0.19, 0.34, 0.40), Vector3(0.40, 0.16, 0.28)]:  # dark inside: else one sees through between the planks
+				box(Vector3(0, d.x, 0), Vector3(0.66, d.y, d.z), 0.0, DARK.darkened(0.6), Vector3.ZERO, 0.0)
 			box(Vector3(0, 0.35, 0.235), Vector3(0.12, 0.15, 0.05), 0.02, GOLD, Vector3.ZERO, 0.0, flatly, 2.2, 9.0, 47)
 			box(Vector3(0, 0.34, 0.258), Vector3(0.028, 0.05, 0.01), 0.004, DARK.darkened(0.5), Vector3.ZERO, 0.0, flatly, 2.2, 9.0, 32)
 		"bookshelf":

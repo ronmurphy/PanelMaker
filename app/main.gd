@@ -604,7 +604,7 @@ func _far() -> void:
 		over.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
 		over.add_to_group("far")
 		over.draw.connect(func() -> void:
-			var bottom := over.size.y - 34
+			var bottom := over.size.y - (50 if "\n" in b.text else 34)  # a long name has two lines
 			b.icon = web.faces[p.name][0 if web.now == p.name else 1]
 			if web.now == p.name:
 				over.draw_style_box(_flat(DARK, 5, 0), Rect2(12, bottom - 12, over.size.x - 24, 10))
@@ -881,11 +881,33 @@ func _columns_of(g: GridContainer) -> void:
 	g.add_theme_constant_override("h_separation", gap)
 	g.add_theme_constant_override("v_separation", 8)
 	for b: Button in g.get_children():
-		b.custom_minimum_size = Vector2(w, w * b.get_meta("high", 1.0) + 22 if pictures else 48.0)
+		b.custom_minimum_size = Vector2(w, w * b.get_meta("high", 1.0) + 22 + fit_name(b, w - 10, 15) if pictures else 48.0)
 		if tight:
 			b.add_theme_font_size_override("font_size", 13)
 			for n in ["normal", "hover", "pressed", "hover_pressed"]:
 				b.add_theme_stylebox_override(n, _flat(GOLD if "pressed" in n else CARD, 22, 3))
+
+## A long name under a card's picture gets a little smaller, then two lines. Gives how much higher that makes the card.
+static func fit_name(b: Button, wide: float, high: int) -> float:
+	var t := b.text.replace("\n", " ")
+	var f := b.get_theme_font("font")
+	var as_wide := func(part: String, s: int) -> float: return f.get_string_size(part, HORIZONTAL_ALIGNMENT_LEFT, -1, s).x
+	var size_ := high
+	while size_ > high - 3 and as_wide.call(t, size_) > wide:
+		size_ -= 1
+	var two: bool = as_wide.call(t, size_) > wide and " " in t
+	if two:
+		var best := -1
+		for i in t.length():
+			if t[i] == " " and (best < 0 or maxf(as_wide.call(t.left(i), high), as_wide.call(t.substr(i + 1), high)) < maxf(as_wide.call(t.left(best), high), as_wide.call(t.substr(best + 1), high))):
+				best = i
+		size_ = high - 1
+		while size_ > 9 and maxf(as_wide.call(t.left(best), size_), as_wide.call(t.substr(best + 1), size_)) > wide:
+			size_ -= 1
+		t[best] = "\n"
+	b.text = t
+	b.add_theme_font_size_override("font_size", size_)
+	return size_ + 2.0 if two else 0.0
 
 # ---- the people
 
@@ -972,8 +994,11 @@ func _cell(t: String, pic: Texture2D, on: bool, do: Callable) -> void:
 			high -= 1
 		if " " in t and f.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, high).x > b.size.x - 2:  # "Polar Owlbear": the last word goes below
 			var cut := t.rfind(" ")
-			b.draw_string(f, Vector2(1, 52), t.left(cut), HORIZONTAL_ALIGNMENT_CENTER, b.size.x - 2, 10, ink)
-			b.draw_string(f, Vector2(1, 62), t.substr(cut + 1), HORIZONTAL_ALIGNMENT_CENTER, b.size.x - 2, 10, ink)
+			var small := 10
+			while small > 8 and f.get_string_size(t.left(cut), HORIZONTAL_ALIGNMENT_LEFT, -1, small).x > b.size.x - 2:  # "Red Dragon Wyrmling"
+				small -= 1
+			b.draw_string(f, Vector2(1, 52), t.left(cut), HORIZONTAL_ALIGNMENT_CENTER, b.size.x - 2, small, ink)
+			b.draw_string(f, Vector2(1, 62), t.substr(cut + 1), HORIZONTAL_ALIGNMENT_CENTER, b.size.x - 2, small, ink)
 		else:
 			b.draw_string(f, Vector2(1, 58), t, HORIZONTAL_ALIGNMENT_CENTER, b.size.x - 2, high, ink))
 	_row.add_child(b)
@@ -1659,8 +1684,9 @@ func _small_pictures(h: Hero, key: String, only_face := false) -> void:
 		chair.node.visible = p == "Chair"
 		c.look_at_from_position(Vector3(0.95, 0.85, 2.9) * k, Vector3(0, 0.62, 0) * k)
 		if h.beast:  # more from the side: it is long
-			c.look_at_from_position(Vector3(1.95, 1.05, 2.3) * k, Vector3(0, 0.5, 0) * k)
-		if p == "Sleep":  # from the side, a little from above
+			var up := Vector3(0, h.aloft(), 0)
+			c.look_at_from_position(Vector3(1.95, 1.05, 2.3) * k * (1.0 + h.wide * 1.2) + up, Vector3(0, 0.5, 0) * k + up)
+		if p == "Sleep" and not (h.beast and h.wide > 0.1):  # from the side, a little from above; a chest as it always stands
 			c.look_at_from_position(Vector3(2.4, 1.5, 1.3) * k, Vector3(0, 0.13, 0))
 		mine["pose:" + p] = await _shot(v)
 	chair.node.visible = false
