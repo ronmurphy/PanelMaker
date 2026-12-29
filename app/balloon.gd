@@ -23,11 +23,15 @@ func move(by: Vector2) -> void:
 func holds(p: Vector2) -> bool:
 	return text != "" and ((p - _inside(place) * size) / _radius()).length() <= 1.0
 
+## What letters and lines are measured by: the shorter side; a little more in a gatefold, which is looked at from further away.
+func _side() -> float:
+	return maxf(minf(size.x, size.y), maxf(size.x, size.y) * 0.62)
+
 func _px() -> int:
-	return maxi(8, int(minf(size.x, size.y) * 0.052))
+	return maxi(8, int(_side() * 0.052))
 
 func _wide() -> float:
-	return minf(size.x, size.y) * 0.50
+	return _side() * 0.50
 
 func _radius() -> Vector2:
 	var box := get_theme_default_font().get_multiline_string_size(text, HORIZONTAL_ALIGNMENT_CENTER, _wide(), _px())
@@ -104,6 +108,6 @@ func _draw() -> void:
 	var pts := _shape(mid, r, to, metre)
 	draw_colored_polygon(pts, Color.WHITE)
 	pts.append(pts[0])
-	draw_polyline(pts, INK, minf(size.x, size.y) * 0.006, true)
+	draw_polyline(pts, INK, _side() * 0.006, true)
 	var box := f.get_multiline_string_size(text, HORIZONTAL_ALIGNMENT_CENTER, _wide(), px)
 	draw_multiline_string(f, mid + Vector2(-_wide() * 0.5, -box.y * 0.5 + f.get_ascent(px)), text, HORIZONTAL_ALIGNMENT_CENTER, _wide(), px, -1, INK)

@@ -74,6 +74,20 @@ const SPOTS := Rect2(-1.15, -0.8, 2.3, 1.4)  ## where one can stand
 const MOST_THINGS := 10
 const FAR_OFF := 4.8  ## the camera goes no further back
 const FLOOR := Rect2(-1.45, -1.0, 2.9, 1.7)  ## where an object can stand: all the map shows
+## A gatefold: one scene as wide as two panels, for a big battle. The same four for it:
+const GATE_MOST := 12
+const GATE_SPOTS := Rect2(-2.45, -0.8, 4.9, 1.9)
+const GATE_FAR_OFF := 6.0
+const GATE_FLOOR := Rect2(-2.7, -1.0, 5.4, 2.2)
+var gate := false  ## changed with open_up(), or by a kept panel (go_as)
+var most: int:
+	get: return GATE_MOST if gate else MOST
+var spots: Rect2:
+	get: return GATE_SPOTS if gate else SPOTS
+var far_off: float:
+	get: return GATE_FAR_OFF if gate else FAR_OFF
+var ground: Rect2:
+	get: return GATE_FLOOR if gate else FLOOR
 const FIRES := 3  ## so many campfires give light: a phone lights a floor with 8 lamps at most
 var people: Array[Person] = []
 var chosen := 0
@@ -164,11 +178,27 @@ func go(to: String) -> void:
 ## The place of a kept panel: with it comes the room of its game night, if it has one.
 func go_as(s: Dictionary) -> void:
 	var its: Dictionary = s.get("room", {})
-	var same: bool = place == s.street and (place != ROOM or its == room)
+	var wide: bool = s.get("gate", false)
+	var same: bool = place == s.street and (place != ROOM or its == room) and wide == gate
 	room = its
+	gate = wide
 	if not same:
 		go(s.street)
 	put(s.get("things", []))
+
+## From a normal scene to a gatefold and back, once the picture has its new shape. Whoever and whatever stands outside a normal one comes in, each to a free spot.
+func open_up(wide: bool) -> void:
+	gate = wide
+	_shine(lit)
+	put(things.map(func(t: Thing) -> Dictionary: return t.state()))
+	for p: Person in people.duplicate():
+		if spots.has_point(p.spot) or p.on:
+			continue
+		var i := people.find(p)
+		people.remove_at(i)
+		var s := free_spot(p, [p.spot.clamp(spots.position, spots.end)], func(_s: Vector2) -> float: return p.turn)
+		people.insert(i, p)
+		stand(p, s, p.turn)
 
 ## What is under a place on its card.
 func card_of(at: String) -> Texture2D:
@@ -238,6 +268,9 @@ func _shine(name_: String) -> void:
 	var p := own_of(place, room)
 	var l: Dictionary = LIGHTS.get(name_, p)
 	light(_lights, Color(l.sky), l.soft, l.sun, l.back)
+	if gate:  # the camera stands further back: the shadows on the walls too
+		for d: DirectionalLight3D in _lights.find_children("*", "DirectionalLight3D", true, false):
+			d.directional_shadow_max_distance = 11.0
 	_fire = clampf(2.2 - 1.9 * (l.soft[1] + l.sun[3]), 0.3, 1.3)
 	for t in things:
 		if t.lamp:
@@ -377,7 +410,7 @@ func take_out(p: Person) -> void:
 	redraw()
 
 func stand(p: Person, spot: Vector2, turn: float) -> void:
-	var free := FLOOR if p.pose in ["Chair", "Sleep"] else SPOTS  # a chair may stand further out
+	var free := ground if p.pose in ["Chair", "Sleep"] else spots  # a chair may stand further out
 	p.spot = spot.clamp(free.position, free.end)
 	p.turn = wrapf(turn, -180, 180)
 	settle()
@@ -452,7 +485,7 @@ func take_pose(p: Person, pose: String) -> bool:
 		var d := Vector2(sin(a), cos(a)) * (before.ground().end.y + BODY + p.hero.wide + 0.04) if before.kind in Thing.SEATS else Vector2(cos(a), -sin(a)) * (before.ground().end.x + BODY + p.hero.wide + 0.04)
 		if d.y < 0 and before.kind in Thing.BEDS:
 			d = -d  # on the reader's side
-		if not SPOTS.has_point(before.spot + d) and SPOTS.has_point(before.spot - d):
+		if not spots.has_point(before.spot + d) and spots.has_point(before.spot - d):
 			d = -d
 		stand(p, clear(before.spot + d, BODY + p.hero.wide, [p]), 0.0 if lay else p.turn)
 	elif lay:
@@ -472,11 +505,70 @@ func lie(p: Person) -> void:
 	for o in people:
 		if o != p and o.on == null and Thing.out_of(long.call(p.spot), _body(o, o.spot)) != Vector2.ZERO:
 			spot.y = maxf(spot.y, o.spot.y + 0.35)
-	stand(p, _pushed(spot, long, _in_the_way([p]), SPOTS.grow_individual(-0.35, 0, -0.35, 0)), turned)  # head and feet stay on the map
+	stand(p, _pushed(spot, long, _in_the_way([p]), spots.grow_individual(-0.35, 0, -0.35, 0)), turned)  # head and feet stay on the map
 
 ## The place nearest to this one where somebody (or something round) so big doesn't stand in an object; the same one when there is none.
 func clear(at: Vector2, r: float, but: Array) -> Vector2:
-	return _pushed(at, _round_one.bind(r), _in_the_way(but), SPOTS)
+	return _pushed(at, _round_one.bind(r), _in_the_way(but), spots)
+
+const HIDES := 0.2  ## about a third of somebody may be covered before a newcomer looks for a better spot
+
+## A spot for a newcomer (not among the people yet): free, and as far as there is room not behind others, nor before them. The first of `nice` that will do, else the best on the whole floor.
+func free_spot(p: Person, nice: Array, turned: Callable) -> Vector2:
+	var way := _in_the_way([])
+	var mid := Vector2.ZERO  # of the others
+	var sight := 2 * atan(tan(deg_to_rad(cam.fov * 0.5)) * size.x / maxf(size.y, 1)) * 0.98  # from as far back as the camera goes
+	var seen := []  # what stands there, as the camera sees it: [from, to (angles), how far, how high]
+	for o in people:
+		mid += o.spot / people.size()
+		seen.append(_as_seen(_body(o, o.spot, SHOULDERS), o.hero.height * (0.4 if o.pose == "Sleep" else 1.0)))
+	for t in things:
+		if not t.kind in Thing.OPEN and not t.kind in Thing.LOW:
+			seen.append(_as_seen(t.corners(), t.up + t.box.size.y * t.size))
+	var hidden := func(s: Vector2) -> float:  # by how much this spot hides somebody, or is hidden; INF: it isn't free
+		p.turn = turned.call(s)
+		if people.any(func(o: Person) -> bool: return o.spot.distance_to(s) <= (0.3 if p.hero.small or o.hero.small else 0.44 + p.hero.wide + o.hero.wide)) or _out(_body(p, s, BODY), way) != Vector2.ZERO:
+			return INF
+		var me := _as_seen(_body(p, s, SHOULDERS), p.hero.height)
+		var sum := 0.0
+		for o: Array in seen:
+			sum += 2.0 * pow(_covers(me, o) if me[2] < o[2] else _covers(o, me), 2)  # three a little covered are better than one not seen at all
+		var a: float = seen.reduce(func(m: float, o: Array) -> float: return minf(m, o[0]), me[0])
+		var b: float = seen.reduce(func(m: float, o: Array) -> float: return maxf(m, o[1]), me[1])
+		return sum + maxf(0.0, b - a - sight) / (me[1] - me[0]) * 1.5  # nor so far out that somebody is cut off at the edge
+	for s: Vector2 in nice:
+		if hidden.call(s) < HIDES:
+			return s
+	var best: Vector2 = nice[0]
+	var least := INF
+	for i in ceili(spots.size.x / 0.1) + 1:
+		for k in ceili(spots.size.y / 0.1) + 1:
+			var s := (spots.position + Vector2(i, k) * 0.1).min(spots.end)
+			var bad: float = hidden.call(s) + 0.12 * absf(s.x - mid.x) + 0.10 * absf(s.y)  # near the others: the camera needn't go far back
+			if bad < least:
+				least = bad
+				best = s
+	return best
+
+const SHOULDERS := 0.24  ## half as wide as somebody looks, their arms included
+
+## [from, to (angles from left to right), how far away, how high] of something on the floor, seen from where the camera stands when it takes everyone in.
+func _as_seen(pts: PackedVector2Array, high: float) -> Array:
+	var eye := Vector2(0.5 if not gate else 0.0, far_off)
+	var a := INF
+	var b := -INF
+	var far := 0.0
+	for q in pts:
+		var w := atan2(q.x - eye.x, eye.y - q.y)
+		a = minf(a, w)
+		b = maxf(b, w)
+		far += q.distance_to(eye) / pts.size()
+	return [a, b, far, high]
+
+## How much of the one behind the one in front covers, 0 to 1. The camera looks down a little: over whoever is small and near.
+static func _covers(front: Array, back: Array) -> float:
+	var side: float = maxf(0.0, minf(front[1], back[1]) - maxf(front[0], back[0])) / (back[1] - back[0])
+	return side * clampf((front[3] - 0.1 * (back[2] - front[2])) / back[3], 0, 1)
 
 ## All that stands on the floor but these, [corners, the box around them] each: the place's own, objects, people. r: how wide people are.
 func _in_the_way(but: Array, r := NEAR, open := false) -> Array:
@@ -554,7 +646,7 @@ func walk(p: Person, spot: Vector2, turn: float) -> void:
 	elif spot.is_equal_approx(p.spot) and p.pose != "Sleep":  # only turned round
 		stand(p, spot, turn)
 	else:
-		stand(p, _towards(p.spot, spot, _long.bind(turn, p.hero.wide) if p.pose == "Sleep" else _four.bind(turn, p.hero.height, p.hero.wide) if p.hero.beast else _round_one.bind(BODY + p.hero.wide), _in_the_way([p]), SPOTS), turn)
+		stand(p, _towards(p.spot, spot, _long.bind(turn, p.hero.wide) if p.pose == "Sleep" else _four.bind(turn, p.hero.height, p.hero.wide) if p.hero.beast else _round_one.bind(BODY + p.hero.wide), _in_the_way([p]), spots), turn)
 
 static func _round_one(s: Vector2, r := BODY) -> PackedVector2Array:
 	var pts := PackedVector2Array()
@@ -580,11 +672,11 @@ func push(t: Thing, spot: Vector2, turn: float) -> void:
 		t.spot = top.spot + (spot - top.spot).rotated(deg_to_rad(top.turn)).clamp(g.position, g.end).rotated(-deg_to_rad(top.turn))
 	else:
 		var those := _in_the_way([t], BODY, t.kind in Thing.OPEN)
-		t.spot = _towards(was, spot, t.corners, those, FLOOR)
+		t.spot = _towards(was, spot, t.corners, those, ground)
 		if by != 0.0 and _out(t.corners(), those) != Vector2.ZERO:  # no room to turn here
 			t.turn = wrapf(t.turn - by, -180, 180)
 			by = 0.0
-			t.spot = _towards(was, spot, t.corners, those, FLOOR)
+			t.spot = _towards(was, spot, t.corners, those, ground)
 	for o: Thing in riding:
 		o.spot = t.spot + (o.spot - was).rotated(-deg_to_rad(by))
 		o.turn = wrapf(o.turn + by, -180, 180)
@@ -607,7 +699,7 @@ func put(list: Array) -> void:
 			vp.add_child(t.node)
 		things.append(t)
 		t.size = Thing.sound(w.get("size", 1.0))
-		t.spot = (w.get("spot", Vector2.ZERO) as Vector2).clamp(FLOOR.position, FLOOR.end)
+		t.spot = (w.get("spot", Vector2.ZERO) as Vector2).clamp(ground.position, ground.end)
 		t.turn = w.get("turn", 0.0)
 	for t: Thing in before:
 		t.node.queue_free()
@@ -621,7 +713,7 @@ func put(list: Array) -> void:
 
 ## How a new object looks when it comes in there: a little towards the middle; a bed is seen from the side.
 static func facing(kind: String, spot: Vector2) -> float:
-	return -spot.x * 24 if not kind in Thing.BEDS else 65.0 if spot.x <= 0 else -65.0
+	return -clampf(spot.x * 24, -35, 35) if not kind in Thing.BEDS else 65.0 if spot.x <= 0 else -65.0
 
 ## A free spot for a new object: small ones in front, but not before anybody, big ones behind the people.
 func room_for(kind: String) -> Vector2:
@@ -634,7 +726,7 @@ func room_for(kind: String) -> Vector2:
 	var got: Vector2 = spots[0]
 	for s: Vector2 in spots:
 		t.turn = facing(kind, s)
-		s = _pushed(s, t.corners, _solid, FLOOR)
+		s = _pushed(s, t.corners, _solid, ground)
 		t.spot = s
 		var free := 1.0
 		for p in people:
@@ -645,7 +737,7 @@ func room_for(kind: String) -> Vector2:
 			free = minf(free, o.away(s) - half)
 		if _out(t.corners(), _solid) != Vector2.ZERO:
 			free -= 1.0
-		if not kind in Thing.BIG and absf(s.x) + t.ground().size.x * 0.5 > (FAR_OFF - s.y) * tan(deg_to_rad(cam.fov * 0.5)) * vp.size.x / vp.size.y:
+		if not kind in Thing.BIG and absf(s.x) + t.ground().size.x * 0.5 > (far_off - s.y) * tan(deg_to_rad(cam.fov * 0.5)) * vp.size.x / vp.size.y:
 			free -= 0.4  # an upright picture doesn't reach that far
 		if free > best + 0.001:
 			best = free
@@ -658,7 +750,7 @@ func room_for(kind: String) -> Vector2:
 ## The camera steps back until this object is in the picture: a small one whole, of a big one the middle.
 func show_thing(t: Thing) -> void:
 	var pts := [t.spot] if t.kind in Thing.BIG else Array(t.rim())
-	while view.far < FAR_OFF - 0.01 and not pts.all(func(s: Vector2) -> bool:
+	while view.far < far_off - 0.01 and not pts.all(func(s: Vector2) -> bool:
 			return Rect2(0.01, 0.01, 0.98, 0.98).has_point(cam.unproject_position(Vector3(s.x, 0, s.y)) / Vector2(vp.size))):
 		var v := view.duplicate()
 		v.far += 0.1
@@ -691,6 +783,20 @@ func everyone() -> void:
 		look({side = 6.0, up = 8.0, far = maxf(1.5, (b - a + 0.5) / wide / (2 * tan(deg_to_rad(cam.fov * 0.5))) + 0.2), at = Vector3((a + b) * 0.5, 0.24, people[0].spot.y)})
 		return
 	look({side = 6.0, up = 6.0, far = maxf(4.1 if cat else 3.7, (b - a + 1.15) / wide / (2 * tan(deg_to_rad(cam.fov * 0.5))) + 0.2), at = Vector3((a + b) * 0.5, 0.72 if cat else 0.80, 0)})
+	for i in 8:  # who stands further in front needs more room than that
+		var left := INF
+		var right := -INF
+		for p in people:
+			for q in _body(p, p.spot, SHOULDERS):
+				var x := cam.unproject_position(Vector3(q.x, 0.5 * p.hero.height, q.y)).x / vp.size.x
+				left = minf(left, x)
+				right = maxf(right, x)
+		if left >= 0.0 and right <= 1.0:
+			break
+		var v := view.duplicate()
+		v.far += 0.15
+		v.at.x += clampf((left + right) * 0.5 - 0.5, -0.2, 0.2) * v.far * 0.5 * wide
+		look(v)
 
 func _draw_ring() -> void:
 	if held >= 0 and held < things.size():
@@ -719,8 +825,8 @@ static func front() -> Dictionary:
 ## The camera stays on the open side of the street: there is nothing built behind it.
 func look(v: Dictionary) -> void:
 	var at: Vector3 = v.at
-	view = {side = clampf(v.side, -34, 34), up = clampf(v.up, -4, 38), far = clampf(v.far, 1.1, FAR_OFF),
-		at = at.clamp(Vector3(-0.9, 0.2, -0.6), Vector3(0.9, 1.5, 0.3))}
+	view = {side = clampf(v.side, -34, 34), up = clampf(v.up, -4, 38), far = clampf(v.far, 1.1, far_off),
+		at = at.clamp(Vector3(-0.9 if not gate else -2.2, 0.2, -0.6), Vector3(0.9 if not gate else 2.2, 1.5, 0.3))}
 	var a := deg_to_rad(view.side)
 	var b := deg_to_rad(view.up)
 	cam.position = view.at + Vector3(sin(a) * cos(b), sin(b), cos(a) * cos(b)) * view.far
@@ -728,9 +834,10 @@ func look(v: Dictionary) -> void:
 	cam.look_at_from_position(cam.position, view.at)
 	redraw()
 
-## The panel as a picture, 2048 wide, whatever the screen's size.
+## The panel as a picture, 2048 wide (a gatefold half as much again), whatever the screen's size.
 func picture() -> Image:
-	return await _shoot(Vector2i(SAVE_WIDTH, roundi(SAVE_WIDTH * size.y / size.x)))
+	var wide := SAVE_WIDTH * 3 / 2 if gate else SAVE_WIDTH
+	return await _shoot(Vector2i(wide, roundi(wide * size.y / size.x)))
 
 const WIDER := 2.0  ## how much more of the place the wide picture shows, in the panel's heights
 

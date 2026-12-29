@@ -314,6 +314,12 @@ static func keep_panel(img: Image, view: Image, what: Dictionary) -> String:
 	var s := mini(view.get_width(), view.get_height())
 	var tiny := view.get_region(Rect2i((view.get_width() - s) / 2, (view.get_height() - s) / 2, s, s))
 	tiny.resize(256, 256, Image.INTERPOLATE_LANCZOS)
+	if view.get_width() > 1.9 * s:  # a gatefold: whole, on something dark
+		tiny.fill(Color("1c1622"))
+		var strip := view.duplicate() as Image
+		strip.resize(256, roundi(256.0 * s / view.get_width()), Image.INTERPOLATE_LANCZOS)
+		strip.convert(tiny.get_format())
+		tiny.blit_rect(strip, Rect2i(Vector2i.ZERO, strip.get_size()), Vector2i(0, (256 - strip.get_height()) / 2))
 	ok = tiny.save_webp(at + "-small.webp", true, 0.9) == OK and ok
 	if ok:
 		var f := FileAccess.open(at + ".dat", FileAccess.WRITE)  # last: without it the panel isn't there

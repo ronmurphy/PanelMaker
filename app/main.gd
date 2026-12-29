@@ -237,7 +237,9 @@ func _arrange() -> void:
 			_put(pages.view, r.get_center().x - h / Comic.HIGH / 2, y, h / Comic.HIGH, h)
 		var side := minf(r.size.x - 24, r.end.y - foot - y - (120.0 if typing else 226.0 + row))
 		side = maxf(side, 80)
-		_put(stage, r.position.x + (r.size.x - side) * 0.5, y, side, side)
+		if stage.gate:  # two panels wide
+			side = minf(side, (r.size.x - 24) * 0.5)
+		_put(stage, r.position.x + (r.size.x - side * (2 if stage.gate else 1)) * 0.5, y, side * (2 if stage.gate else 1), side)
 		if paging:
 			side = pages.view.size.y  # the choices start under the page
 		_put(_row, r.position.x + 12, y + side + 6, r.size.x - 24, row)
@@ -260,11 +262,17 @@ func _arrange() -> void:
 		var s := mid.size
 		s.x = minf(s.x, s.y * 1.6)
 		s.y = minf(s.y, s.x * 1.25)
-		_put(stage, mid.position.x + (mid.size.x - s.x) * 0.5, mid.position.y + (mid.size.y - s.y) * 0.5, s.x, s.y)
+		var under := 0.0 if typing or paging or tall or not stage.gate else _row_high(mid.size.x)  # a phone on its side: a gatefold leaves room under it for the faces, and the choices need theirs
+		if stage.gate:
+			s = Vector2(2, 1) * minf(mid.size.y - under, mid.size.x * 0.5)
+		_put(stage, mid.position.x + (mid.size.x - s.x) * 0.5, mid.position.y + (mid.size.y - under - s.y) * 0.5, s.x, s.y)
 		var ph := minf(mid.size.y, mid.size.x * Comic.HIGH)
 		_put(pages.view, mid.get_center().x - ph / Comic.HIGH / 2, mid.get_center().y - ph / 2, ph / Comic.HIGH, ph)
-		var row := 0.0 if typing or paging else _row_high(tray)
-		_put(_row, r.end.x - tray - 10, r.position.y + 8, tray, row)
+		var row := 0.0 if typing or paging or under > 0 else _row_high(tray)
+		if under > 0:
+			_put(_row, mid.position.x, mid.end.y - under + 4, mid.size.x, under)
+		else:
+			_put(_row, r.end.x - tray - 10, r.position.y + 8, tray, row)
 		_put(_tray, r.end.x - tray - 10, r.position.y + 10 + row, tray, r.size.y - row - (20 if typing else 130 if going and tall else 78))
 		_put(_save, r.end.x - tray - 10, r.end.y - 60, tray, 50)
 		if tall:
@@ -380,6 +388,14 @@ func show_tab(t: String) -> void:
 		return
 	match t if making == "Panel" else "":
 		"Place":
+			var rooms := GridContainer.new()
+			rooms.name = "Parts"
+			for n: String in ["Normal", "Gatefold"]:
+				var b := _button(n, set_gate.bind(n == "Gatefold"))
+				b.toggle_mode = true
+				b.set_pressed_no_signal((n == "Gatefold") == stage.gate)
+				rooms.add_child(b)
+			_list.add_child(rooms)
 			_list.add_child(_light_button())
 			if _lights_open:
 				_lights()
@@ -473,9 +489,14 @@ func show_tab(t: String) -> void:
 func _bring_in() -> void:
 	if stage.people.is_empty():
 		_head("Who comes in?")
-	var full := stage.people.size() >= Stage.MOST
-	if full:
-		_note("The panel is full: %d is the most. Take someone out first." % Stage.MOST)
+	var full := stage.people.size() >= stage.most
+	if full and not stage.gate:
+		_note("Six is the most in a normal panel. For a big battle, open it up: twice as wide, with room for twelve.")
+		var open := _button("Open the gatefold", set_gate.bind(true), true)
+		open.name = "Gate"
+		_list.add_child(open)
+	elif full:
+		_note("The gatefold is full: %d is the most. Take someone out first." % stage.most)
 	if _clones != "" and Paint.clones_of(_clones).is_empty():
 		_clones = ""
 	if _clones != "":
@@ -634,7 +655,7 @@ func far_changed() -> void:
 
 ## Somebody just got from the internet may walk in: nothing else was begun meanwhile.
 func can_come() -> bool:
-	return tab == "Add" and making == "Panel" and not _busy and stage.people.size() < Stage.MOST and not is_instance_valid(_import) and not is_instance_valid(_clone)
+	return tab == "Add" and making == "Panel" and not _busy and stage.people.size() < stage.most and not is_instance_valid(_import) and not is_instance_valid(_clone)
 
 ## A hero with clones has a small down arrow on their card.
 func _arrow(card: Button, body: String) -> void:
@@ -858,7 +879,7 @@ func _grid(kind: String, names: Array, now: String, do: Callable) -> void:
 
 func _columns() -> void:
 	if _map:
-		_map.custom_minimum_size = Vector2(_tray_w - 10, ceilf(_tray_w * StageMap.HIGH))
+		_map.custom_minimum_size = Vector2(_tray_w - 10, ceilf(_tray_w * _map.high))
 	for g in _list.get_children():
 		if g is GridContainer and g.get_child_count() > 0:
 			_columns_of(g)
@@ -1132,19 +1153,19 @@ func _face_of(key: String) -> Texture2D:
 	return ImageTexture.create_from_image(Image.load_from_file(file)) if FileAccess.file_exists(file) else null
 
 func add(key: String) -> void:
-	if _busy or stage.people.size() >= Stage.MOST:
+	if _busy or stage.people.size() >= stage.most:
 		return
 	remember()
 	_busy = true
-	var p := await _person(key)
+	var p := await _person(key, stage.people.size() >= Stage.MOST)
 	if p:
 		_join_in(p)
 	_busy = false
 	_arrange()
 	show_tab("Pose" if p else tab)
 
-## Reads a kept hero; null when the file is no good.
-func _person(key: String) -> Stage.Person:
+## Reads a kept hero; null when the file is no good. many: one of the seventh to twelfth in a gatefold, who are light.
+func _person(key: String, many := false) -> Stage.Person:
 	tell("One moment...", 0)
 	for i in 3:
 		await get_tree().process_frame
@@ -1152,21 +1173,24 @@ func _person(key: String) -> Stage.Person:
 	if h == null:
 		tell("%s's file couldn't be read. Open it again." % _title(key), 6)
 		return null
-	await _ready_hero(h, key)
+	await _ready_hero(h, key, many)
 	tell("")
 	return _new_person(h, key)
 
-func _ready_hero(h: Hero, key: String) -> void:
+func _ready_hero(h: Hero, key: String, many := false) -> void:
 	h.hero_name = _title(key) if "~" in key else h.hero_name
 	for p in stage.people:
-		if p.key == key:
+		if p.key == key and (many or not p.hero.light):
 			h.share(p.hero)
+			h.light = p.hero.light
 			return
 	h.soften()
 	if "~" in key:
 		await Paint.wear(h, Paint.clones()[_base(key)].colors, self)
 	if not pics.has(key):
 		await _small_pictures(h, key)
+	if many:
+		h.lighten()
 
 func _new_person(h: Hero, key: String) -> Stage.Person:
 	var p := Stage.Person.new()
@@ -1184,11 +1208,9 @@ func _join_in(p: Stage.Person) -> void:
 	var free := [Vector2(0, 0), Vector2(0.45, 0), Vector2(-0.42, 0), Vector2(0, -0.6), Vector2(0.85, -0.45), Vector2(-0.85, -0.45)]
 	if p.hero.small:  # a cat sits in front of the others
 		free = [Vector2(0.2, 0.42), Vector2(-0.2, 0.42), Vector2(0.55, 0.42), Vector2(-0.55, 0.42), Vector2(0, 0.42), Vector2(0.85, 0.3)]
-	for s: Vector2 in free:
-		if stage.people.all(func(o: Stage.Person) -> bool: return o.spot.distance_to(s) > (0.3 if p.hero.small or o.hero.small else 0.44 + p.hero.wide + o.hero.wide)):
-			p.spot = stage.clear(s, Stage.BODY + p.hero.wide, [])  # nor in a table
-			p.turn = -s.x * 32
-			break
+	var turned := func(s: Vector2) -> float: return -clampf(s.x * 32, -40, 40)
+	p.spot = stage.free_spot(p, free, turned)
+	p.turn = turned.call(p.spot)
 	stage.bring(p)
 	wear(p.hero, p.pose, p.mood)
 	stage.chosen = stage.people.size() - 1
@@ -1255,13 +1277,14 @@ func start_over() -> void:
 
 ## A balloon goes over its speaker's own head, clear of the others.
 func _over_head(p := _who()) -> void:
-	var x := clampf(stage.cam.unproject_position(p.hero.mouth_place()).x / stage.vp.size.x, 0.24, 0.76)
-	var ys := [0.12, 0.27, 0.42]
+	var k := 0.7 if stage.gate else 1.0  # how much of the picture's width a balloon takes
+	var x := clampf(stage.cam.unproject_position(p.hero.mouth_place()).x / stage.vp.size.x, 0.24 * k, 1 - 0.24 * k)
+	var ys := [0.12, 0.27, 0.42] if not stage.gate else [0.12, 0.32, 0.52]  # its letters are larger
 	if p.hero.small:  # near a cat's own head, else its tail runs over everybody
 		ys.push_front(clampf(stage.cam.unproject_position(p.hero.mouth_place()).y / stage.vp.size.y - 0.2, 0.12, 0.8))
 	for y: float in ys:
 		p.balloon.place = Vector2(x, y)
-		if stage.people.all(func(o: Stage.Person) -> bool: return o == p or o.balloon.text == "" or absf(o.balloon.place.x - x) > 0.42 or absf(o.balloon.place.y - y) > 0.13):
+		if stage.people.all(func(o: Stage.Person) -> bool: return o == p or o.balloon.text == "" or absf(o.balloon.place.x - x) > 0.42 * k or absf(o.balloon.place.y - y) > (0.18 if stage.gate else 0.13)):
 			return
 
 # ---- what can be changed, and undone
@@ -1273,6 +1296,8 @@ func state() -> Dictionary:
 		s.things = stage.things.map(func(t: Thing) -> Dictionary: return t.state())
 	if stage.room:  # from a game night (tale.gd)
 		s.room = stage.room
+	if stage.gate:
+		s.gate = true
 	return s
 
 func remember() -> void:
@@ -1380,7 +1405,11 @@ func undo() -> void:
 func _wear_state(s: Dictionary) -> void:
 	if stage.people.map(func(p: Stage.Person) -> String: return p.key) != s.people.map(func(p: Dictionary) -> String: return p.key):
 		await _cast(s.people.map(func(p: Dictionary) -> String: return p.key))
+	var wide := stage.gate
 	stage.go_as(s)
+	if stage.gate != wide:
+		_arrange()
+	await _sharpen()
 	if stage.lit != s.get("light", Stage.AS_MADE):  # a panel from before there were lights
 		stage.relight(s.get("light", Stage.AS_MADE))
 	stage.look(s.view)
@@ -1394,12 +1423,26 @@ func _wear_state(s: Dictionary) -> void:
 		wear(p.hero, p.pose, p.mood)
 	stage.redraw()
 
+## In a normal panel, where one looks closer, nobody stays light.
+func _sharpen() -> void:
+	var before := _busy
+	_busy = true
+	for p: Stage.Person in stage.people.duplicate():
+		if p.hero.light and not stage.gate:
+			var n := await _person(p.key)
+			if n:
+				stage.swap(p, n.hero)
+				wear(p.hero, p.pose, p.mood)
+				n.balloon.free()
+	_busy = before
+
 ## Exactly these people, in this order; whoever is there already stays.
 func _cast(keys: Array) -> void:
 	_busy = true
 	var here := stage.people.duplicate()
 	var now: Array[Stage.Person] = []
-	for k: String in keys:
+	for nr in keys.size():
+		var k: String = keys[nr]
 		var at := -1
 		for i in here.size():
 			if here[i].key == k:
@@ -1408,7 +1451,7 @@ func _cast(keys: Array) -> void:
 		if at >= 0:
 			now.append(here.pop_at(at))
 		else:
-			var p := await _person(k)
+			var p := await _person(k, nr >= Stage.MOST)
 			if p:
 				stage.bring(p)
 				now.append(p)
@@ -1418,6 +1461,24 @@ func _cast(keys: Array) -> void:
 	stage.chosen = clampi(stage.chosen, 0, maxi(0, now.size() - 1))
 	_busy = false
 	_arrange()
+
+## A gatefold is as wide as two panels and holds twelve; a normal scene holds six. Nobody is thrown out: going back waits until there are six.
+func set_gate(wide: bool) -> void:
+	var over := stage.people.size() - Stage.MOST
+	if wide == stage.gate or _busy:
+		pass
+	elif not wide and over > 0:
+		tell("%d are here, and a normal panel holds six. Take %s out first." % [stage.people.size(), "one" if over == 1 else str(over)], 5)
+	else:
+		remember()
+		stage.gate = wide
+		_arrange()  # first: a free spot is one that this picture shows
+		stage.open_up(wide)
+		await _sharpen()
+		stage.everyone()
+		_faces()
+		tell("A gatefold: as wide as two panels, with room for twelve." if wide else "A normal panel again, for six.")
+	show_tab.call_deferred(tab)
 
 func set_place(p: String) -> void:
 	remember()
@@ -1557,18 +1618,20 @@ func open_hero(path: String) -> void:
 		stage.chosen = stage.people.find(p)
 		_become(p, h, key)
 		tell("%s can be %s now. Switch above the poses." % [h.hero_name, STYLES[h.style]], 5)
-	elif stage.people.size() < Stage.MOST:
+	elif stage.people.size() < stage.most:
 		var first := stage.people.is_empty()
 		first = first and _back.is_empty()
 		if not first:
 			remember()
+		if stage.people.size() >= Stage.MOST:
+			h.lighten()
 		_join_in(_new_person(h, key))
 		if first:
 			_back.clear()
 			_undo.disabled = true
 	else:
 		h.free()
-		tell("%s is ready, but the panel is full. Take someone out first." % _base(key), 6)
+		tell(("%s is ready, but the panel is full. Open the gatefold on Add, or take someone out." if not stage.gate else "%s is ready, but the gatefold is full. Take someone out first.") % _base(key), 6)
 	_busy = false
 	stage.redraw()
 	_arrange()
@@ -1778,7 +1841,7 @@ func leave_frame() -> void:
 ## For its page the scene keeps the width it was made with (a phone's is square, a tablet's isn't): else it comes back smaller or larger. Wider only when somebody walked out of that.
 func _for_page() -> Dictionary:
 	var a := stage.for_page()
-	if _goes_to:
+	if _goes_to and _goes_to.first.get("gate", false) == stage.gate:
 		a.shape = maxf(_goes_to.was, minf(a.shape, 2 * maxf(absf(a.people.position.x), absf(a.people.end.x))))
 	return a
 

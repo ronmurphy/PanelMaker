@@ -315,6 +315,39 @@ func soften(dents := 0.55) -> void:
 				mat.normal_scale = dents
 				mat.metallic_specular = 0.35
 
+const Lighten := preload("res://lighten.gd")  ## shared with DnDAbove: never changed here
+const LIGHT := 40000  ## triangles on show, instead of 60,000 to 100,000: the thinner halves, so it comes out at 30,000 to 49,000
+var light := false
+## One of many in a gatefold: half the triangles, and pictures half as sharp. Before anybody shares them, and after any painting.
+## Not the animals and beasts: they have no pictures, so they weigh little, and their scales, feathers and claws are loose pieces that would go.
+func lighten() -> void:
+	if small or beast:
+		return
+	light = true
+	var parts_ := skeleton.find_children("*", "MeshInstance3D", true, false)
+	var dents := {}  # the thinner leaves these out, but they make the clay
+	for m: MeshInstance3D in parts_:
+		dents[m] = range(m.mesh.get_surface_count()).map(func(i: int) -> Texture2D:
+			var mat := m.mesh.surface_get_material(i) as BaseMaterial3D
+			return mat.normal_texture if mat and mat.normal_enabled else null)
+	Lighten.scene(skeleton, LIGHT, 1024, func(n: String) -> bool:  # of the faces only one is on show
+		var k := n.split("_")
+		return k.size() != 2 or not faces.has(k[0]) or faces[k[0]].keys()[0] == k[1])
+	var half := {}
+	for m: MeshInstance3D in parts_:
+		for i in m.mesh.get_surface_count():
+			var t: Texture2D = dents[m][i]
+			if t == null:
+				continue
+			if not half.has(t):
+				var im := t.get_image()
+				if im.get_width() >= 2048:
+					im.shrink_x2()
+				half[t] = ImageTexture.create_from_image(im)
+			var mat := m.mesh.surface_get_material(i) as BaseMaterial3D
+			mat.normal_enabled = true
+			mat.normal_texture = half[t]
+
 ## A hand follows a marker: the shoulder and the elbow work themselves out.
 func reach(side: String, to: Vector3) -> void:
 	if not hands.has(side):

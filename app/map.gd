@@ -6,12 +6,17 @@ extends Control
 signal grabbed  ## something is about to change
 signal changed
 
-const WIDE := 3.0  ## metres from the left edge to the right one
-const HIGH := 0.60  ## the height, in parts of the width
-const MID := Vector2(0, -0.10)
-const FACE := 19.0
-const ARROW := 40.0  ## from the middle of a face to the tip of its arrow
 var stage: Stage
+var wide: float:  ## metres from the left edge to the right one
+	get: return 5.7 if stage.gate else 3.0
+var high: float:  ## the height, in parts of the width
+	get: return 0.45 if stage.gate else 0.60
+var mid_: Vector2:
+	get: return Vector2(0, 0.10) if stage.gate else Vector2(0, -0.10)
+var face: float:  ## twelve of them need smaller ones
+	get: return clampf(size.x * 0.042, 10, 14) if stage.gate else 19.0
+var tip_: float:  ## from the middle of a face to the tip of its arrow
+	get: return face + 17 if stage.gate else 40.0
 var portrait := Callable()  ## a person -> the picture of their face
 var gold := Color("f2b544")
 var _vp := SubViewport.new()
@@ -30,11 +35,11 @@ func _ready() -> void:
 	_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	add_child(_vp)
 	_cam.projection = Camera3D.PROJECTION_ORTHOGONAL
-	_cam.size = WIDE * HIGH
+	_cam.size = wide * high
 	_cam.cull_mask = 1 | Thing.MAP_ONLY  # the place and the objects without the people: those are on layer 2
 	_cam.near = 0.01
 	_vp.add_child(_cam)
-	_cam.look_at_from_position(Vector3(MID.x, 1.2, MID.y), Vector3(MID.x, 0, MID.y), Vector3.FORWARD)  # from under the roofs
+	_cam.look_at_from_position(Vector3(mid_.x, 1.2, mid_.y), Vector3(mid_.x, 0, mid_.y), Vector3.FORWARD)  # from under the roofs
 	resized.connect(_fit)
 	_fit()
 
@@ -46,10 +51,10 @@ func _fit() -> void:
 	queue_redraw()
 
 func to_map(spot: Vector2) -> Vector2:
-	return size * 0.5 + (spot - MID) * size.x / WIDE
+	return size * 0.5 + (spot - mid_) * size.x / wide
 
 func to_spot(p: Vector2) -> Vector2:
-	return (p - size * 0.5) * WIDE / size.x + MID
+	return (p - size * 0.5) * wide / size.x + mid_
 
 static func ahead(turn: float) -> Vector2:
 	return Vector2(sin(deg_to_rad(turn)), cos(deg_to_rad(turn)))
@@ -69,8 +74,8 @@ func now() -> int:
 ## From the middle to the tip of the arrow. An object's stays on the map, on the object itself if need be.
 func _tip(i: int) -> float:
 	if not thing(i):
-		return ARROW
-	var far := maxf(ARROW, thing(i).ground().end.y * size.x / WIDE + 24)
+		return tip_
+	var far := maxf(tip_, thing(i).ground().end.y * size.x / wide + 24)
 	while far > 26 and not Rect2(Vector2.ZERO, size).grow(-2).has_point(to_map(thing(i).spot) + ahead(thing(i).turn) * far):
 		far -= 3
 	return far
@@ -78,8 +83,9 @@ func _tip(i: int) -> float:
 func arrow(i: int) -> Vector2:
 	return to_map(spot_of(i)) + ahead(turn_of(i)) * (_tip(i) - 8)
 
-func _point(m: Vector2, d: Vector2, far: float, tint: Color) -> void:
-	draw_colored_polygon(PackedVector2Array([m + d * far, m + d * (far - 16) + d.orthogonal() * 12, m + d * (far - 16) - d.orthogonal() * 12]), tint)
+func _point(m: Vector2, d: Vector2, far: float, tint: Color, k := 1.0) -> void:
+	draw_colored_polygon(PackedVector2Array([m + d * far, m + d * (far - 16) + d.orthogonal() * 12, m + d * (far - 16) - d.orthogonal() * 12]) if k == 1.0
+		else PackedVector2Array([m + d * (face + 16 * k), m + d * face + d.orthogonal() * 12 * k, m + d * face - d.orthogonal() * 12 * k]), tint)
 
 func _draw() -> void:
 	draw_texture_rect(_vp.get_texture(), Rect2(Vector2.ZERO, size), false)
@@ -104,9 +110,9 @@ func _draw() -> void:
 		var m := to_map(stage.people[i].spot)
 		var d := ahead(stage.people[i].turn)
 		var tint := gold if on else Color("f6f0e6")
-		draw_circle(m, FACE + 5, Color(0, 0, 0, 0.35), true, -1, true)
-		_point(m, d, ARROW, tint)
-		draw_portrait(self, portrait.call(stage.people[i]), m, FACE, tint)
+		draw_circle(m, face + 5, Color(0, 0, 0, 0.35), true, -1, true)
+		_point(m, d, tip_, tint, 0.6 if stage.gate and not on else 1.0)  # small ones, or they cover the others' faces
+		draw_portrait(self, portrait.call(stage.people[i]), m, face, tint)
 
 static func draw_portrait(on: CanvasItem, pic: Texture2D, mid: Vector2, r: float, edge: Color) -> void:
 	var pts := PackedVector2Array()
@@ -152,14 +158,14 @@ func _take(p: Vector2) -> void:
 	_moved = false
 	var best := INF
 	var who := -1
-	var bare := stage.people.all(func(o: Stage.Person) -> bool: return to_map(o.spot).distance_to(p) > FACE)  # no face is under the finger
+	var bare := stage.people.all(func(o: Stage.Person) -> bool: return to_map(o.spot).distance_to(p) > face)  # no face is under the finger
 	for i in stage.people.size() + stage.things.size():
 		var mine := i == now()
 		var mid := to_map(spot_of(i)).distance_to(p)
 		var body := mid
 		if thing(i):  # a face lies on top of it, but just beside the face it is the object
-			var out := thing(i).away(to_spot(p)) * size.x / WIDE
-			body = FACE + minf(mid, 100) * 0.05 if out <= 0.0 else FACE + 6 + out if out < 14 or mid < 26 else INF
+			var out := thing(i).away(to_spot(p)) * size.x / wide
+			body = face + minf(mid, 100) * 0.05 if out <= 0.0 else face + 6 + out if out < 14 or mid < 26 else INF
 			if mine and out <= 0.0 and bare:
 				body = -1.0  # the one in hand comes before somebody's arrow that lies on it
 		var tip := arrow(i).distance_to(p)
@@ -169,7 +175,7 @@ func _take(p: Vector2) -> void:
 			_drag = "walk"
 		if thing(i) and not mine:
 			continue  # only the chosen object shows its arrow
-		if tip < (30 if mine else 20) and (mid > FACE - 3 if not thing(i) else body > FACE + 5 or tip < 17):  # on the face itself it is a walk
+		if tip < (30 if mine else 20) and (mid > face - 3 if not thing(i) else body > face + 5 or tip < 17):  # on the face itself it is a walk
 			var far := tip - 100 if mine and tip < 17 else tip - 12 if mine else tip
 			if far < best:
 				best = far
@@ -194,7 +200,7 @@ func _choose(i: int) -> void:
 func _let_go(p: Vector2) -> void:
 	if _drag == "turn" and not _moved:
 		for i in stage.people.size():
-			if i != now() and to_map(stage.people[i].spot).distance_to(p) < FACE:
+			if i != now() and to_map(stage.people[i].spot).distance_to(p) < face:
 				_choose(i)
 				_drag = ""
 				return
