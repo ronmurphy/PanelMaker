@@ -79,6 +79,7 @@ var _tray_w := 300.0
 
 func _ready() -> void:
 	OS.low_processor_usage_mode = true
+	Saver.begin()
 	get_tree().quit_on_go_back = false  # _notification decides
 	set_anchors_and_offsets_preset(PRESET_FULL_RECT)
 	get_window().content_scale_factor = _scale()
@@ -164,6 +165,11 @@ func _ready() -> void:
 	else:
 		await _come_back()
 	_awake = true
+	if not Saver.told:
+		var card := Saver.new(self)
+		_import = card  # a newer version waits until this is answered
+		add_child(card)
+		card.ask()
 	web.look()
 	Update.look(self)
 
@@ -751,6 +757,7 @@ func cloned(key: String, gone := false) -> void:
 func _everyone_here() -> void:
 	var people := stage.people.size()
 	var names := _names() + _thing_names()
+	_list.add_child(_saver_button())
 	for i in names.size():
 		var line := PanelContainer.new()
 		line.add_theme_stylebox_override("panel", _flat(CARD, 24, 4))
@@ -784,6 +791,41 @@ func _everyone_here() -> void:
 		all.add_theme_stylebox_override(s[0], _flat(s[1]))
 	_list.add_child(all)
 	_note("Start over takes everyone and everything out, with their words. The place stays, and Undo brings them back.")
+
+func _saver_button() -> Button:
+	var b := _button("", func() -> void:
+		if not _busy:
+			set_saver(not Saver.on))
+	b.name = "Saver"
+	b.custom_minimum_size.y = 58
+	for s in [["normal", CARD], ["hover", CARD.lightened(0.12)], ["pressed", CARD.lightened(0.12)]]:
+		b.add_theme_stylebox_override(s[0], _flat(s[1], 16))
+	b.draw.connect(func() -> void:
+		var f := b.get_theme_font("font")
+		var mid := b.size.y / 2
+		b.draw_string(f, Vector2(14, mid - 4), "Saver Mode", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, INK)
+		for t: String in ["Lighter characters, less memory", "Lighter characters", "Less memory"]:  # what fits
+			if f.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x < b.size.x - 84 or t == "Less memory":
+				b.draw_string(f, Vector2(14, mid + 16), t, HORIZONTAL_ALIGNMENT_LEFT, b.size.x - 84, 13, DIM)
+				break
+		b.draw_style_box(_flat(GOLD if Saver.on else DIM.darkened(0.5), 14), Rect2(b.size.x - 62, mid - 14, 50, 28))
+		b.draw_circle(Vector2(b.size.x - (26 if Saver.on else 48), mid), 10.5, DARK if Saver.on else INK, true, -1, true))
+	return b
+
+## Everybody here at once. Not a change to the panel: Undo doesn't know it.
+func set_saver(on: bool) -> void:
+	while _busy:
+		await get_tree().process_frame
+	_busy = true
+	Saver.keep(on)
+	if on:
+		await _thin()
+	else:
+		await _sharpen(true)
+	_busy = false
+	stage.redraw()
+	show_tab(tab)
+	tell("Saver Mode is on: all characters are light." if on else "Saver Mode is off: %s." % ("all characters are full again" if stage.people.size() <= Stage.MOST else "the first six are full again"), 4)
 
 ## The drop-down for the light, shut: the scene as it is, and its light's name.
 func _light_button() -> Button:
@@ -1126,7 +1168,7 @@ func set_style(s: int) -> void:
 		return
 	remember()
 	_busy = true
-	var n := await _person(key)
+	var n := await _person(key, _light(stage.people.find(p)))
 	if n:
 		_become(p, n.hero, key)
 		n.balloon.free()  # only the body was wanted
@@ -1157,14 +1199,18 @@ func add(key: String) -> void:
 		return
 	remember()
 	_busy = true
-	var p := await _person(key, stage.people.size() >= Stage.MOST)
+	var p := await _person(key, _light(stage.people.size()))
 	if p:
 		_join_in(p)
 	_busy = false
 	_arrange()
 	show_tab("Pose" if p else tab)
 
-## Reads a kept hero; null when the file is no good. many: one of the seventh to twelfth in a gatefold, who are light.
+## Is the one with this number light? In Saver Mode everybody is, else the seventh to twelfth in a gatefold.
+func _light(nr: int) -> bool:
+	return Saver.on or nr >= Stage.MOST
+
+## Reads a kept hero; null when the file is no good. many: one who is light (_light).
 func _person(key: String, many := false) -> Stage.Person:
 	tell("One moment...", 0)
 	for i in 3:
@@ -1423,18 +1469,35 @@ func _wear_state(s: Dictionary) -> void:
 		wear(p.hero, p.pose, p.mood)
 	stage.redraw()
 
-## In a normal panel, where one looks closer, nobody stays light.
-func _sharpen() -> void:
+## In a normal panel, where one looks closer, nobody stays light, unless it is Saver Mode. six: nor do the first six of a gatefold.
+func _sharpen(six := false) -> void:
+	if Saver.on:
+		return
 	var before := _busy
 	_busy = true
 	for p: Stage.Person in stage.people.duplicate():
-		if p.hero.light and not stage.gate:
+		if p.hero.light and (not stage.gate or six and not _light(stage.people.find(p))):
 			var n := await _person(p.key)
 			if n:
 				stage.swap(p, n.hero)
 				wear(p.hero, p.pose, p.mood)
 				n.balloon.free()
 	_busy = before
+
+## Saver Mode was switched on: whoever is here becomes light, the second goblin with the first one's shapes and pictures.
+func _thin() -> void:
+	tell("One moment...", 0)
+	var done := {}
+	for p: Stage.Person in stage.people.duplicate():
+		await get_tree().process_frame
+		if p.hero.light:
+			continue
+		if done.has(p.key):
+			p.hero.share(done[p.key])
+			p.hero.light = done[p.key].light
+		else:
+			p.hero.lighten()
+			done[p.key] = p.hero
 
 ## Exactly these people, in this order; whoever is there already stays.
 func _cast(keys: Array) -> void:
@@ -1451,7 +1514,7 @@ func _cast(keys: Array) -> void:
 		if at >= 0:
 			now.append(here.pop_at(at))
 		else:
-			var p := await _person(k, nr >= Stage.MOST)
+			var p := await _person(k, _light(nr))
 			if p:
 				stage.bring(p)
 				now.append(p)
@@ -1616,6 +1679,8 @@ func open_hero(path: String) -> void:
 		var them := stage.people.filter(func(p: Stage.Person) -> bool: return _base(p.key) == _base(key))
 		var p: Stage.Person = _who() if _who() in them else them[0]
 		stage.chosen = stage.people.find(p)
+		if _light(stage.chosen):
+			h.lighten()
 		_become(p, h, key)
 		tell("%s can be %s now. Switch above the poses." % [h.hero_name, STYLES[h.style]], 5)
 	elif stage.people.size() < stage.most:
@@ -1623,7 +1688,7 @@ func open_hero(path: String) -> void:
 		first = first and _back.is_empty()
 		if not first:
 			remember()
-		if stage.people.size() >= Stage.MOST:
+		if _light(stage.people.size()):
 			h.lighten()
 		_join_in(_new_person(h, key))
 		if first:
@@ -1659,11 +1724,14 @@ func _copy_in(path: String) -> Hero:
 	return h
 
 func _renew(people: Array, h: Hero, key: String) -> void:
+	if _light(stage.people.find(people[0])):
+		h.lighten()
 	for p: Stage.Person in people:
 		var n: Hero = h
 		if p != people[0]:
 			n = Hero.load_file(HEROES.path_join(key + ".glb"))
 			n.share(h)
+			n.light = h.light
 		stage.swap(p, n)
 		if not p.pose in n.poses():
 			p.pose = n.poses()[0]
@@ -1706,11 +1774,14 @@ func _renew_clones(file: String, only := "") -> void:
 				if first:
 					h.hero_name = first.hero_name
 					h.share(first)
+					h.light = first.light
 				else:
 					h.soften()
 					h.hero_name = _title(key)
 					await Paint.wear(h, Paint.clones()[k].colors, self)
 					await _small_pictures(h, key)
+					if _light(stage.people.find(p)):
+						h.lighten()
 					first = h
 				stage.swap(p, h)
 				if not p.pose in h.poses():

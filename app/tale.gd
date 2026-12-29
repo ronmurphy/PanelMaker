@@ -1159,6 +1159,7 @@ func _body(key: String) -> Stage.Person:
 			twin = o
 	if twin:
 		h.share(twin.hero)
+		h.light = twin.hero.light
 	else:
 		h.soften()
 		if "~" in key:
@@ -1170,6 +1171,8 @@ func _body(key: String) -> Stage.Person:
 			await Paint.wear(h, Paint.clones()[desk._base(key)].colors, self, 1024 if x else 0)
 			if x and desk._face_of(key) == null:
 				await desk._small_pictures(h, key, true)
+		if Saver.on:
+			h.lighten()
 	var p := Stage.Person.new()
 	p.key = key
 	p.hero = h

@@ -318,10 +318,10 @@ func soften(dents := 0.55) -> void:
 const Lighten := preload("res://lighten.gd")  ## shared with DnDAbove: never changed here
 const LIGHT := 40000  ## triangles on show, instead of 60,000 to 100,000: the thinner halves, so it comes out at 30,000 to 49,000
 var light := false
-## One of many in a gatefold: half the triangles, and pictures half as sharp. Before anybody shares them, and after any painting.
+## One of many in a gatefold, or anybody in Saver Mode: half the triangles, and pictures half as sharp. Before anybody shares them, and after any painting.
 ## Not the animals and beasts: they have no pictures, so they weigh little, and their scales, feathers and claws are loose pieces that would go.
 func lighten() -> void:
-	if small or beast:
+	if small or beast or light:
 		return
 	light = true
 	var parts_ := skeleton.find_children("*", "MeshInstance3D", true, false)
