@@ -9,6 +9,7 @@ A small app for making comic panels and comic pages with little clay-style chara
 - Bring in up to six characters, or twelve in a gatefold twice as wide, and give each one a pose, a face and a mood (Joking, Every day, Boss fight).
 - Saver Mode for phones, tablets and computers with little memory: it makes the characters lighter, and they look almost the same. With about 4 GB or less it turns itself on at the first start; the switch is on Add, In scene.
 - Move and turn them on a small map seen from above. They stop at each other, at objects and at walls.
+- Lift them up with the Height slider: they can stand on a table, or fly over somebody's head.
 - Put objects into the picture: a campfire that glows at night, a chest, a table, a bed, a tent and more. Characters can sit on the chairs and sleep in the beds.
 - Pick a place and a light, set the camera, add speech balloons.
 - Clone a character: new colors, a new name.

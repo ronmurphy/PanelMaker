@@ -1,1 +1,1 @@
-Fixed: after typing a name, the choices could stay tiny, as if the keyboard were still open. Your panel is also kept more safely now.
+New on the Pose page: a Height slider. Let somebody stand on a table, jump, or fly over their friends' heads.

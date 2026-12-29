@@ -77,6 +77,11 @@ var _words: TextEdit
 var _keys := 0.0
 var _busy := false
 var _tray_w := 300.0
+var _tray_all := Rect2()  ## the room of the choices, with the slider under them
+var _high := HBoxContainer.new()  ## Height, under the poses
+var _up := HSlider.new()
+var _lifting := false  ## a finger is on it, and what was before is remembered
+var _lift_from := {}  ## the camera before somebody went up: {who, view, top, low, now}
 
 func _ready() -> void:
 	OS.low_processor_usage_mode = true
@@ -128,6 +133,7 @@ func _ready() -> void:
 	_list.size_flags_horizontal = SIZE_EXPAND_FILL
 	_list.add_theme_constant_override("separation", 10)
 	_tray.add_child(_list)
+	_make_high()
 	_row.add_theme_constant_override("h_separation", 0)
 	_row.add_theme_constant_override("v_separation", 0)
 	add_child(_row)
@@ -307,11 +313,13 @@ func _arrange() -> void:
 	_hello.size = Vector2.ZERO
 	_put(_hello, c.x - _hello.get_combined_minimum_size().x / 2, c.y - _hello.get_combined_minimum_size().y / 2, 0, 0)
 	_hello.visible = fresh and (web.here() or web.looking)
+	_show_high(true)
 	_place_toast()
 
 func _put(n: Control, x: float, y: float, w: float, h: float) -> void:
 	if n == _tray:
 		_tray_w = w
+		_tray_all = Rect2(x, y, w, h)
 		_columns()  # first: what is in it would keep it from getting narrower
 	n.position = Vector2(x, y)
 	n.size = Vector2(w, h)
@@ -465,6 +473,7 @@ func show_tab(t: String) -> void:
 		"Pose":
 			_styles()
 			_head("Pick a pose")
+			_list.get_child(-1).name = "PoseHead"
 			_grid("pose", Array(stage.hero.poses()) if stage.hero else [], pose, set_pose)
 		"Face":
 			_head("Pick a face")
@@ -498,8 +507,75 @@ func show_tab(t: String) -> void:
 			_list.add_child(_words)
 			_note("Drag the balloon to move it. Leave this empty for no balloon.")
 	_columns()
+	_show_high()
 	for b: Button in _list.find_children("*", "Button", true, false):
 		b.mouse_filter = MOUSE_FILTER_PASS  # a thumb that starts on a button can still scroll
+
+## The slider under the poses: how high the chosen one is. It starts where the pose has them; a small mark shows where that is.
+func _make_high() -> void:
+	var l := Label.new()
+	l.text = "Height"
+	l.add_theme_font_size_override("font_size", 16)
+	_high.add_theme_constant_override("separation", 12)
+	_high.add_child(l)
+	_up.size_flags_horizontal = SIZE_EXPAND_FILL
+	_up.size_flags_vertical = SIZE_FILL
+	_up.max_value = Stage.HIGHEST
+	_up.step = 0.01
+	_up.scrollable = false
+	var dot := Hello._dot(GOLD)
+	for i in ["grabber", "grabber_highlight", "grabber_disabled"]:
+		_up.add_theme_icon_override(i, dot)
+	_up.add_theme_stylebox_override("slider", _flat(CARD, 5, 5))
+	for i in ["grabber_area", "grabber_area_highlight"]:
+		_up.add_theme_stylebox_override(i, _flat(GOLD, 5, 5))
+	_up.draw.connect(func() -> void:
+		if _who():
+			var own := _who().hero.aloft()
+			if absf(_up.value - own) > 0.05:
+				_up.draw_circle(Vector2(15 + (_up.size.x - 30) * (own - _up.min_value) / (_up.max_value - _up.min_value), _up.size.y * 0.5), 3.5, INK if own < _up.value else DIM, true, -1, true))
+	_up.drag_started.connect(func() -> void: _lifting = false)
+	_up.drag_ended.connect(func(_c: bool) -> void: _lifting = false; _show_high())  # the knob rests where they do: on a table, not in it
+	_up.value_changed.connect(set_high)
+	_high.add_child(_up)
+	add_child(_high)
+
+## It is there for whoever isn't sitting or lying on something.
+func _show_high(placed := false) -> void:
+	var p := _who()
+	var there := making == "Panel" and tab == "Pose" and p != null and p.on == null and _keys <= 0.0
+	if there != _high.visible or placed:
+		_high.visible = there
+		_tray.size.y = _tray_all.size.y - (46 if there else 0)
+	var head := _list.get_node_or_null("PoseHead")
+	if head:  # a phone on its side: the cards need its room
+		head.visible = _tray_all.size.y >= 240
+	if not _high.visible:
+		return
+	_high.position = Vector2(_tray_all.position.x, _tray_all.end.y - 42)
+	_high.size = Vector2(_tray_all.size.x - 10, 42)
+	_up.min_value = 0.0
+	_up.set_value_no_signal(Stage.high_of(p))
+	_up.queue_redraw()
+
+func set_high(v: float) -> void:
+	var p := _who()
+	if p == null:
+		return
+	if not _lifting:
+		_lifting = true
+		remember()
+		if _lift_from.get("who") != p or _lift_from.now != stage.view:  # else the camera only followed, and goes back with them
+			var r := stage.from_to(stage.chosen)
+			_lift_from = {who = p, view = stage.view.duplicate(), top = minf(4, r.x), low = maxf(stage.size.y, r.y)}
+	var own := p.hero.aloft()
+	v = maxf(v, stage.under(p))
+	p.lift = 0.0 if absf(v - own) < 0.03 else v - own  # the pose's own height is easy to find again
+	stage.settle()
+	stage.look(_lift_from.view)
+	stage.keep_in(stage.chosen, _lift_from.top, _lift_from.low)
+	_lift_from.now = stage.view.duplicate()
+	_up.queue_redraw()
 
 ## The buttons beside each other that pick what the page Add shows: {what: its name}.
 func _parts(name_: String, all: Dictionary, now: String) -> void:
@@ -1493,7 +1569,7 @@ func _over_head(p := _who()) -> void:
 
 func state() -> Dictionary:
 	var s := {street = stage.place, light = stage.lit, view = stage.view.duplicate(), people = stage.people.map(func(p: Stage.Person) -> Dictionary:
-		return {key = p.key, pose = p.pose, mood = p.mood, spot = p.spot, turn = p.turn, text = p.balloon.text, place = p.balloon.place})}
+		return {key = p.key, pose = p.pose, mood = p.mood, spot = p.spot, turn = p.turn, text = p.balloon.text, place = p.balloon.place}.merged({lift = p.lift} if p.lift else {}))}
 	if stage.things:
 		s.things = stage.things.map(func(t: Thing) -> Dictionary: return t.state())
 	if stage.room:  # from a game night (tale.gd)
@@ -1649,6 +1725,8 @@ func _wear_state(s: Dictionary) -> void:
 	await _sharpen()
 	if stage.lit != s.get("light", Stage.AS_MADE):  # a panel from before there were lights
 		stage.relight(s.get("light", Stage.AS_MADE))
+	for i in mini(stage.people.size(), s.people.size()):  # the camera looks as high as somebody is
+		stage.people[i].lift = clampf(float(s.people[i].get("lift", 0.0)), -Stage.HIGHEST, Stage.HIGHEST)
 	stage.look(s.view)
 	for i in mini(stage.people.size(), s.people.size()):
 		var p := stage.people[i]
@@ -1749,12 +1827,16 @@ func set_pose(p: String) -> void:
 	var fitted := stage.hero != null and all.encloses(stage.hero_rect())
 	var many := stage.things.size()
 	remember()
+	var flew := stage.hero != null and stage.hero.aloft() > 0.05
 	if stage.hero:
 		if not stage.take_pose(_who(), p):
 			tell("There's no room for a chair: %d objects are here already. Take one out first." % many, 5)
 			return
 	mood = ""  # a pose brings its own face
 	_dress()
+	if _who() and _who().lift and flew != (stage.hero.aloft() > 0.05):  # and its own height, from the air to the ground or up again
+		_who().lift = 0.0
+		stage.stand(_who(), stage.clear(_who().spot, Stage.BODY + stage.hero.wide, [_who()]), _who().turn)
 	if (fitted or p == "Sleep") and not all.encloses(stage.hero_rect()):
 		stage.everyone()  # somebody who lies down needs more room
 		stage.slide_to(stage.chosen)
@@ -1775,7 +1857,7 @@ func set_view(v: String) -> void:
 	var at: Vector2 = _who().spot if _who() else Vector2.ZERO  # the chosen one in the middle
 	var k := _who().hero.height / 1.08 if _who() else 1.0
 	var near := 0.42 if _who() and _who().hero.small else 1.0
-	stage.look({side = a[0], up = a[1], far = a[2] * near, at = Vector3(at.x + a[3] * near, a[4] * k + (0.08 if near < 1 else 0.0), at.y)})
+	stage.look({side = a[0], up = a[1], far = a[2] * near, at = Vector3(at.x + a[3] * near, a[4] * k + (0.08 if near < 1 else 0.0) + (_who().lift if _who() else 0.0), at.y)})
 
 func _dress() -> void:
 	if stage.hero:
