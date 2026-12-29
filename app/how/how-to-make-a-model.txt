@@ -1,7 +1,7 @@
 You are making a 3D model for Panel Maker, a comic making app with little clay figures. The user's message says what to make. If it leaves something open, decide it yourself and make it charming.
 
-YOUR ANSWER is ONE complete HTML file, a page of its own. The user looks at it here, downloads it, and gives that .html file to the app Panel Maker, which runs the page and takes the model out. So everything has to be in that one file. It is the page at the end of this text, with your own build() put in. Copy the page and the whole CLAY KIT exactly, every line of it; only build() and the name and kind in the last line are yours. Never shorten it, never write "kit goes here", never change it. All your creativity goes into build().
-The button Save GLB can't save anything while the page is shown inside a chat. That is normal: don't try to repair it. After the page, tell the user in one short sentence: download this page as a file, then in Panel Maker tap Add, Your Models, Bring one in, and choose it.
+YOUR ANSWER is ONE complete HTML file, a page of its own. The user looks at it here, copies its code with the page's button Copy for Panel Maker, and pastes it into the app Panel Maker, which runs the page and takes the model out. So everything has to be in that one file. It is the page at the end of this text, with your own build() put in. Copy the page and the whole CLAY KIT exactly, every line of it; only build() and the name and kind in the last line are yours. Never shorten it, never write "kit goes here", never change it. All your creativity goes into build().
+The button Save GLB can't save anything while the page is shown inside a chat. That is normal: don't try to repair it. After the page, tell the user in two short sentences: Tap Copy for Panel Maker, then in Panel Maker tap Add, Your Models, Paste one. If copying doesn't work, download this page as a file and choose it there with Bring one in.
 If the user attached a picture, it shows the style. Make yours look like it belongs in that group, but don't copy those characters.
 
 ==== HOW OUR OWN FIGURES ARE MADE ====
@@ -82,11 +82,11 @@ canvas{position:fixed;left:0;top:0;width:100%!important;height:100%!important}
 #info{position:fixed;top:10px;left:14px}
 #bar{position:fixed;left:0;right:0;bottom:0;padding:12px;display:flex;gap:10px;justify-content:center;flex-wrap:wrap}
 #tip{flex-basis:100%;text-align:center;font-size:14px;font-weight:400}
-button{font:inherit;padding:14px 20px;border:0;border-radius:14px;background:#fff;color:#433}#save{background:#e2703a;color:#fff}
+button{font:inherit;padding:12px 16px;border:0;border-radius:14px;background:#fff;color:#433}#copy{flex:1 1 100%;max-width:420px;padding:16px;background:#e2703a;color:#fff}
 </style>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
 </head><body><div id="info"></div>
-<div id="bar"><div id="tip">To use it: download this page, then open it in Panel Maker (Add, Your Models, Bring one in).</div><button id="pose">Try a pose</button><button id="face">Next face</button><button id="save">Save GLB</button></div>
+<div id="bar"><div id="tip">To use it: tap Copy, then open Panel Maker and tap Add, Your Models, Paste one.</div><button id="copy">Copy for Panel Maker</button><button id="pose">Try a pose</button><button id="face">Next face</button><button id="save">Save GLB</button></div>
 <script type="module">
 // ======== CLAY KIT: copy this part exactly as it is ========
 import * as THREE from 'three';
@@ -266,7 +266,7 @@ function bake(geo, cell, tile) { // creases get darker, as light can't reach the
   const g = new THREE.BufferGeometry(); for (const [k, x, s] of [['position', P, 3], ['normal', N, 3], ['color', C, 3], ['uv', U, 2]]) g.setAttribute(k, new THREE.Float32BufferAttribute(x, s)); g.setIndex(I); return g;
 }
 function start({ name, kind = 'character', build }) { // builds the model, shows it, and makes the buttons work
-  const big = kind === 'place', clay = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .72, normalMap: dents() }), calm = clay.clone(), glow = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .5, emissive: '#ffffff', emissiveIntensity: .25 }); let count = 0; calm.normalScale.set(.35, .35);
+  const page = document.documentElement.cloneNode(true), big = kind === 'place', clay = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .72, normalMap: dents() }), calm = clay.clone(), glow = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .5, emissive: '#ffffff', emissiveIntensity: .25 }); let count = 0; calm.normalScale.set(.35, .35);
   for (let i = 0; i < 12; i++) { seed = 7; J = {}; AT = {}; parts = {}; model = new THREE.Group(); model.name = 'Model'; model.userData = { panelmaker: 1, kind, name }; J.Model = model; AT.Model = V(0, 0, 0); build(); count = 0; for (const L of Object.values(parts)) for (const g of L) count += g.index.count / 3; if (count <= 72000) break; detail *= .85; }
   for (const [k, L] of Object.entries(parts)) { const lit = '*~'.includes(k.at(-1)), m = new THREE.Mesh(bake(mergeGeometries(L), big ? .03 : .0075, big ? .6 : .24), k.endsWith('*') ? glow : lit ? calm : clay); m.castShadow = m.receiveShadow = true; m.name = 'Clay'; J[lit ? k.slice(0, -1) : k].add(m); }
   const r = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true }), scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(30, 1, .05, 100), sun = new THREE.DirectionalLight('#fff0dc', 2.5), rim = new THREE.DirectionalLight('#bcd4ff', .9), floorM = new THREE.Mesh(new THREE.CircleGeometry(30, 48), new THREE.ShadowMaterial({ opacity: .22 })), B = new THREE.Box3().setFromObject(model), h = B.max.y;
@@ -274,6 +274,12 @@ function start({ name, kind = 'character', build }) { // builds the model, shows
   const o = new OrbitControls(cam, r.domElement), size = () => { const W = document.documentElement.clientWidth || 400, H = innerHeight || 700; r.setSize(W, H, false); cam.aspect = W / H; const d = big ? 9 : h * 2.25 * max(1, .8 / cam.aspect); cam.position.set(big ? 0 : d * .2, big ? 2.4 : h * .62, d); o.target.set(0, big ? .9 : h * .47, 0); cam.updateProjectionMatrix(); o.update(); }; addEventListener('resize', size); size(); r.setAnimationLoop(() => { o.update(); r.render(scene, cam); });
   const bend = { Head: [.05, .35, .08], LeftUpperArm: [0, 0, 1.9], LeftLowerArm: [0, 0, .7], RightUpperArm: [-.5, 0, .2], RightLowerArm: [-1.3, 0, 0], LeftUpperLeg: [-.28, 0, 0], LeftLowerLeg: [.3, 0, 0], RightUpperLeg: [.22, 0, 0], RightLowerLeg: [.2, 0, 0] }, $ = id => document.getElementById(id), G = ['eyes_', 'brow_', 'mouth_'].map(p => (J.Head ? J.Head.children : []).filter(c => c.name.startsWith(p))); let posed = false, nr = 0;
   const pose = on => { posed = on; for (const [k, e] of Object.entries(bend)) if (J[k]) J[k].rotation.set(...(on ? e : [0, 0, 0])); }; $('info').textContent = name + ' · ' + count.toLocaleString('en') + ' triangles'; if (kind !== 'character') $('pose').remove(), $('face').remove(); else { $('pose').onclick = () => pose(!posed); $('face').onclick = () => { nr++; G.forEach((L, i) => L.forEach((g, j) => g.visible = j === (nr + (i ? nr * i : 0)) % L.length)); }; }
+  $('copy').onclick = async () => { // the page's own code, for Panel Maker: not the finished model, that is too much for a clipboard
+    for (const e of page.querySelectorAll('canvas, script')) if (e.type !== 'importmap' && !e.textContent.includes('END OF THE CLAY KIT')) e.remove();
+    const t = document.createElement('textarea'); t.value = '<!DOCTYPE html>\n' + page.outerHTML; let ok = false;
+    if (t.value.includes('END OF THE CLAY KIT')) { document.body.append(t); t.select(); try { ok = document.execCommand('copy'); } catch {} t.remove(); if (!ok) try { await navigator.clipboard.writeText(t.value); ok = true; } catch {} }
+    $('tip').textContent = ok ? 'Copied! Now open Panel Maker and tap Add, Your Models, Paste one.' : 'Copying is not allowed here. Download this page, then in Panel Maker tap Add, Your Models, Bring one in.';
+  };
   $('save').onclick = () => { pose(false); new GLTFExporter().parse(model, d => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([d], { type: 'model/gltf-binary' })); a.download = name.toLowerCase().replace(/[^a-z0-9]+/g, '_') + '.glb'; a.click(); }, e => alert(e.message || e), { binary: true, onlyVisible: false }); };
 }
 // ======== END OF THE CLAY KIT ========

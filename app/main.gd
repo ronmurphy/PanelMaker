@@ -64,6 +64,7 @@ var _switch := {}  ## Panel | Page
 var _switch_back := Panel.new()
 var _goes_to := {}  ## the scene here belongs to a page: {page, frame, tab, shape, wide, first: as it was, mine: the panel that was here before}
 var _aside := {}  ## that panel, waiting for Panel to be tapped again: {state, back}
+var _look: Image  ## the panel's small picture (_keep_look)
 var _asked := {}  ## Back was tapped with this scene, which isn't on the page
 var _out: Button  ## back to the page, without a change
 var _where := Label.new()  ## which frame it is
@@ -163,7 +164,7 @@ func _ready() -> void:
 	if last != "":
 		await open_hero(last)
 	else:
-		await _come_back()
+		await _begin_with(_kept() if not _known().is_empty() else {})
 	_awake = true
 	if not Saver.told:
 		var card := Saver.new(self)
@@ -174,6 +175,9 @@ func _ready() -> void:
 	Update.look(self)
 
 func _process(_d: float) -> void:
+	if _awake and not _busy and making == "Panel" and stage.settled():
+		stage.changed = 0
+		_keep_look()
 	if not DisplayServer.has_feature(DisplayServer.FEATURE_VIRTUAL_KEYBOARD):
 		return
 	var k := DisplayServer.virtual_keyboard_get_height() / get_window().content_scale_factor
@@ -583,17 +587,19 @@ func _file_buttons(name_: String) -> void:
 func _yours() -> void:
 	var g := GridContainer.new()
 	g.name = "Files"
-	var new := _button("Bring one in", pick_model)
-	for s in [["normal", BACK], ["hover", CARD]]:
-		var box := _flat(s[1])
-		box.border_color = GOLD
-		box.set_border_width_all(2)
-		new.add_theme_stylebox_override(s[0], box)
-	new.add_theme_color_override("font_color", GOLD)
-	for b: Button in [new, _button("How to make one", how_to)]:
-		b.clip_text = true
-		g.add_child(b)
+	for new: Button in [_button("Paste one", paste), _button("Bring one in", pick_model)]:
+		for s in [["normal", BACK], ["hover", CARD]]:
+			var box := _flat(s[1])
+			box.border_color = GOLD
+			box.set_border_width_all(2)
+			new.add_theme_stylebox_override(s[0], box)
+		new.add_theme_color_override("font_color", GOLD)
+		new.clip_text = true
+		g.add_child(new)
 	_list.add_child(g)
+	var how := _button("How to make one", how_to)
+	how.name = "How"
+	_list.add_child(how)
 	if _clones != "" and Paint.clones_of(_clones).is_empty():
 		_clones = ""
 	if _clones != "":
@@ -1010,21 +1016,28 @@ func _grid(kind: String, names: Array, now: String, do: Callable) -> GridContain
 	g.name = "Grid"
 	g.set_meta("keys", names)
 	for n: String in names:
-		var b := _button(Mine.title(n) if n.begins_with("+") else n.capitalize() if kind in ["pose", "thing"] else _title(n) if kind == "who" else n, do.bind(n))
+		var b := picture_card(Mine.title(n) if n.begins_with("+") else n.capitalize() if kind in ["pose", "thing"] else _title(n) if kind == "who" else n,
+			stage.card_of(n) if kind == "place" else _face_of(n) if kind == "who" else Thing.picture(n) if kind == "thing" else _light_pics.get(n, _sky_card(n)) if kind == "light" else small.get(kind + ":" + n))
+		b.pressed.connect(do.bind(n))
 		b.toggle_mode = true
 		b.set_pressed_no_signal(n == now)
-		b.icon = stage.card_of(n) if kind == "place" else _face_of(n) if kind == "who" else Thing.picture(n) if kind == "thing" else _light_pics.get(n, _sky_card(n)) if kind == "light" else small.get(kind + ":" + n)
-		b.expand_icon = true
-		b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		b.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
-		b.clip_text = true  # a long name must not push the page wider
 		b.set_meta("picture", true)
 		b.set_meta("high", 0.72 if kind == "light" else 1.0)  # for its width
-		for s in ["normal", "hover", "pressed", "hover_pressed"]:
-			b.add_theme_stylebox_override(s, _flat(GOLD if "pressed" in s else CARD, 12, 5))
 		g.add_child(b)
 	_list.add_child(g)
 	return g
+
+## A picture to tap, with its name below.
+func picture_card(t: String, pic: Texture2D) -> Button:
+	var b := _button(t, func() -> void: pass)
+	b.icon = pic
+	b.expand_icon = true
+	b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	b.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
+	b.clip_text = true  # a long name must not push the page wider
+	for s in ["normal", "hover", "pressed", "hover_pressed"]:
+		b.add_theme_stylebox_override(s, _flat(GOLD if "pressed" in s else CARD, 12, 5))
+	return b
 
 func _columns() -> void:
 	if _map:
@@ -1550,6 +1563,41 @@ func _kept() -> Dictionary:
 	s.people = _still_here(s.people)
 	return s if not s.people.is_empty() else {}
 
+## A small picture of the panel, a moment after it changed: the next start shows it before anybody is read. Not while Android puts the app aside, when there may be nothing to draw with.
+func _keep_look() -> void:
+	if stage.people.is_empty() and stage.things.is_empty():
+		_look = null
+		DirAccess.remove_absolute(Again.LOOK)
+		return
+	var img := stage.vp.get_texture().get_image()
+	if img == null or img.is_empty():
+		return
+	var k := minf(1.0, 720.0 / img.get_width())
+	img.resize(maxi(1, roundi(img.get_width() * k)), maxi(1, roundi(img.get_height() * k)), Image.INTERPOLATE_BILINEAR)
+	_look = img
+	img.save_webp(Again.LOOK, true, 0.85)
+
+## The app opens. With a panel from last time it asks first.
+func _begin_with(was: Dictionary) -> void:
+	var new := {}
+	if Again.wanted(was):
+		var card := Again.new(self, was)
+		_import = card  # Back is its own, and a newer version waits
+		add_child(card)
+		card.ask()
+		new = await card.answered
+	if new.is_empty():
+		await _come_back()
+		return
+	_open.visible = false
+	await _wear_state({street = new.street, light = Stage.AS_MADE, view = Stage.front(), people = [], gate = new.gate})
+	was.erase("goes_to")
+	_back.assign([was])
+	can_undo()
+	_arrange()
+	show_tab("Add")
+	tell("A new panel! Undo brings your last one back.", 5)
+
 ## The app opens: the panel as it was left, or else the first hero there is.
 func _come_back() -> void:
 	if _known().is_empty():
@@ -1748,6 +1796,22 @@ func pick_hero() -> void:
 ## Somebody's own model: the page an AI chat made, or any .glb there is.
 func pick_model() -> void:
 	_ask_for("Choose a page or a 3D model", PackedStringArray(["*.glb,*.html,*.htm;Pages and 3D models"]), DisplayServer.FILE_DIALOG_MODE_OPEN_FILE, func(paths: PackedStringArray) -> void: open_hero(paths[0]))
+
+## The page an AI chat made, copied there: no file at all.
+func paste() -> void:
+	if _busy:
+		return
+	var t := DisplayServer.clipboard_get()
+	if not Page.is_text(t):
+		tell("There is no model to paste yet. Tap Copy for Panel Maker under your model in the AI chat, then come back here.", 7)
+		return
+	var f := FileAccess.open(Page.PASTED, FileAccess.WRITE)
+	if f:
+		f.store_string(t)
+		f.close()
+	await greet(Page.PASTED)
+	if OS.has_feature("android"):  # elsewhere the browser still reads it
+		DirAccess.remove_absolute(Page.PASTED)
 
 ## The page for a model that comes in, once it can be read.
 func greet(path: String) -> void:
@@ -2150,6 +2214,9 @@ func _back_to_page() -> bool:
 	_goes_to = {}
 	_asked = {}
 	_aside = to.mine
+	_look = _aside.get("look")
+	if _look:  # it is this panel that is kept again
+		_look.save_webp(Again.LOOK, true, 0.85)
 	pages.keep()
 	var p := Comic.read_page(to.page)
 	if not p.is_empty() and pages.view.page.get("id", "") != p.id:
@@ -2210,7 +2277,7 @@ func change_panel(s: Dictionary, page: String, frame: int, how := {}, to := "Pos
 	if s.people.is_empty() and not empty:
 		tell("Its characters aren't in the app any more. Open their files again.", 6)
 		return
-	var mine := _aside if _aside else {state = state(), back = _back.duplicate()}
+	var mine := _aside if _aside else {state = state(), back = _back.duplicate(), look = _look}
 	var from := tab
 	_aside = {}
 	tell("")

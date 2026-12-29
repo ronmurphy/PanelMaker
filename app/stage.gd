@@ -118,6 +118,8 @@ var _mode := ""  ## "", "maybe" (tap or drag), "camera", "balloon", "two"
 var _hit := ""
 var _hit_who := 0
 var _saving := false
+var changed := 0  ## when it was drawn last, until main.gd kept a picture of it
+var _changed_in := 0  ## and in which frame
 
 func _init() -> void:
 	expand_mode = EXPAND_IGNORE_SIZE
@@ -394,6 +396,12 @@ func redraw() -> void:
 		p.balloon.queue_redraw()
 	if not _saving and not _is_trying:
 		vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+		changed = Time.get_ticks_msec()
+		_changed_in = Engine.get_process_frames()
+
+## It changed a second ago, and that has been drawn. Time alone isn't enough: on a phone Save takes longer than a second, and then the picture was still empty.
+func settled() -> bool:
+	return changed > 0 and Time.get_ticks_msec() - changed > 1000 and Engine.get_process_frames() - _changed_in > 2 and _fingers.is_empty()
 
 func bring(p: Person) -> void:
 	people.append(p)

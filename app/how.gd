@@ -41,9 +41,13 @@ func _ready() -> void:
 	_step(3, "Say what you'd like. Tap one to copy it, then change the words:")
 	for k: String in SAY:
 		_wide(k + ": " + SAY[k].get_slice(": ", 1), copy.bind(SAY[k]))
-	_step(4, "It shows your model. If you don't like something, tell it. When it's right, download the page it made: a file that ends in .html.")
-	_step(5, "Come back here and bring that page in. Panel Maker takes the model out of it.")
-	_wide("Bring one in", func() -> void: leave(); desk.pick_model.call_deferred(), true)
+	_step(4, "It shows your model. If you don't like something, tell it. When it's right, tap Copy for Panel Maker, under the model.")
+	_step(5, "Come back here and paste it.")
+	_wide("Paste one", func() -> void: leave(); desk.paste.call_deferred(), true)
+	var or_else := Label.new()
+	or_else.text = "Can't copy it? Download the page it made, a file that ends in .html, and bring that in."
+	_quiet(or_else)
+	_wide("Bring one in", func() -> void: leave(); desk.pick_model.call_deferred())
 	var l := Label.new()
 	l.text = "AI chats have an age limit: if you're younger, ask a grown-up to help. Any .glb model works too, but without our names for its arms and legs it stands like a statue."
 	_quiet(l)

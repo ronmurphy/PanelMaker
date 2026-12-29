@@ -6,6 +6,7 @@ extends RefCounted
 
 const LONGEST := 90.0  ## seconds
 const BROWSER := "The page couldn't be read here. Open it in your browser, press Save GLB there, and bring in that file."
+const PASTED := "user://pasted.html"  ## what came from the clipboard
 const BIT := 400000  ## the model comes over as text, in pieces
 
 var _view: JavaObject
@@ -16,8 +17,12 @@ var _got: JavaObject
 ## A web page, whatever the file is called? (Some chats put it between ``` marks.)
 static func is_one(path: String) -> bool:
 	var f := FileAccess.open(path, FileAccess.READ)
-	var head := f.get_buffer(4000).get_string_from_ascii().to_lower() if f else ""
-	return not head.begins_with("gltf") and ("<!doctype html" in head or "<html" in head)
+	return is_text(f.get_buffer(4000).get_string_from_ascii()) if f else false
+
+## The same for a text. There may be a little talk before the page, when the chat's whole answer was copied.
+static func is_text(t: String) -> bool:
+	t = t.left(4000).to_lower()
+	return not t.begins_with("gltf") and ("<!doctype html" in t or "<html" in t)
 
 ## The page as it is run here: with our 3D library instead of the one online, and page/catch.js before everything else. Only plain letters: Java's text has trouble with others.
 static func ready(text: String) -> String:
@@ -52,10 +57,12 @@ func model(path: String, tree: SceneTree) -> Dictionary:
 	var text := FileAccess.get_file_as_string(path)
 	if not "GLTFExporter" in text:
 		return {wrong = "There is no 3D model in that page. \"How to make one\" shows how to get one."}
-	if not "</html>" in text.right(400):
-		return {wrong = "That page isn't whole. I copied what to tell the AI chat: paste it there, then download the new page.", say = "The page isn't whole. Please give me all of it again, down to the very last line."}
+	var end := text.rfindn("</html>")
+	if end < 0:
+		return {wrong = "That page isn't whole. I copied what to tell the AI chat: paste it there, then bring in the new page.", say = "The page isn't whole. Please give me all of it again, down to the very last line."}
+	text = text.left(end + 7)  # without what the chat says after it
 	if not OS.has_feature("android"):
-		OS.shell_open(path)
+		OS.shell_open(ProjectSettings.globalize_path(path))
 		return {wrong = "The page is in your browser now. Press Save GLB there, then bring in the file it saves."}
 	if JavaClassWrapper.wrap("android.os.Build$VERSION").SDK_INT < 26:  # method handles came with Android 8
 		return {wrong = BROWSER}
@@ -80,7 +87,7 @@ func model(path: String, tree: SceneTree) -> Dictionary:
 	if not bytes.is_empty():
 		return {bytes = bytes}
 	if said.begins_with("!"):
-		return {wrong = "The page has a mistake. I copied what to tell the AI chat: paste it there, then download the new page.",
+		return {wrong = "The page has a mistake. I copied what to tell the AI chat: paste it there, then bring in the new page.",
 			say = "The page has a mistake: %s. Please repair build() and give me the whole page again." % said.substr(1).trim_prefix("Uncaught ").trim_suffix(".")}
 	return {wrong = BROWSER}
 

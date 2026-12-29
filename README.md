@@ -25,11 +25,11 @@ The app has no characters inside it. On the first start it shows who there is: t
 The app sends nothing about you anywhere. It reads two small lists from this page when it opens or when you come back to it, and downloads what you tap.
 
 ## Your own models
-On Add, tap **Your Models**, then **Bring one in**, and pick the web page an AI chat made for you (a file that ends in `.html`), or a `.glb` file from any 3D program. Give it a name and a size, say whether it is a character, an object or a place, and tap **Keep it**. The pencil on its card changes it later. Your models stay on your device; the app sends them nowhere.
+Tap **Copy for Panel Maker** under the model your AI chat made. In Panel Maker tap **Add**, **Your Models**, then **Paste one**. Or tap **Bring one in** and pick a file: the web page the chat made (it ends in `.html`), or a `.glb` file from any 3D program. Give it a name and a size, say whether it is a character, an object or a place, and tap **Keep it**. The pencil on its card changes it later. Your models stay on your device; the app sends them nowhere.
 
 **How to make one** saves two files to your Download folder: a text that tells an AI chat how to make a clay model, and a picture of the style. Characters made with that text get twelve poses and all the faces. A model from another program usually stands like a statue. The same two files are here: [the text](app/how/how-to-make-a-model.txt) and [the picture](app/how/style.jpg). Many AI chats have an age limit, so children need a grown-up for this step.
 
-When the model looks right, download the page the AI chat made, and bring that page in: Panel Maker takes the model out of it. On Android this happens inside the app, with no internet for the page (Android 8 or newer). On a PC the page opens in your browser: press **Save GLB** there, then bring that file in. The app carries [three.js](https://threejs.org) for this, under the [MIT License](app/page/three-license.txt).
+The copied text is the page's code, and Panel Maker makes the model from it. If it can't be copied, download the page and bring that in. On Android this happens inside the app, with no internet for the page (Android 8 or newer). On a PC the page opens in your browser: press **Save GLB** there, then bring that file in. The app carries [three.js](https://threejs.org) for this, under the [MIT License](app/page/three-license.txt).
 
 ## Run it
     godot --path app
