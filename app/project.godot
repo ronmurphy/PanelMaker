@@ -11,10 +11,13 @@ config_version=5
 [application]
 
 config/name="Panel Maker"
-config/version="0.2.20"
+config/version="0.2.21"
 run/main_scene="res://main.tscn"
 config/icon="res://icon.svg"
 config/features=PackedStringArray("4.8", "GL Compatibility")
+boot_splash/bg_color=Color(0.9490196, 0.70980394, 0.26666668, 1)
+boot_splash/stretch_mode=1
+boot_splash/image="res://start/splash.png"
 
 [display]
 

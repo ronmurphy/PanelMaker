@@ -2,6 +2,8 @@
 
 [![The clay characters waving under the words "Panel Maker: Make your own comics!" Tap to watch the video.](https://ronmurphy.github.io/PanelMaker/play.jpg)](https://ronmurphy.github.io/PanelMaker/)
 
+Tap the picture to watch the video, or [watch it on YouTube](https://youtu.be/Bkxkb3NlyQg).
+
 A small app for making comic panels and comic pages with little clay-style characters, on an Android phone or tablet, or a PC. Made with [Godot](https://godotengine.org) 4.8.
 
 - Bring in up to six characters, or twelve in a gatefold twice as wide, and give each one a pose, a face and a mood (Joking, Every day, Boss fight).
