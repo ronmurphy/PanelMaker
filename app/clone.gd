@@ -75,7 +75,7 @@ func _ready() -> void:
 	if key == "":
 		_line("Who?")
 		_strip(_who)
-		for k: String in desk._known():
+		for k: String in desk._files():
 			_card(_who, desk._title(k), desk._face_of(k), desk._body(k) == body, pick.bind(desk._body(k)))
 	_line("Colors")
 	_strip(_ready_made)

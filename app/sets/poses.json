@@ -1,0 +1,466 @@
+{
+	"bones": [
+		"Hips",
+		"Spine",
+		"Chest",
+		"Neck",
+		"Head",
+		"LeftUpperArm",
+		"LeftLowerArm",
+		"LeftHand",
+		"RightUpperArm",
+		"RightLowerArm",
+		"RightHand",
+		"LeftUpperLeg",
+		"LeftLowerLeg",
+		"LeftFoot",
+		"RightUpperLeg",
+		"RightLowerLeg",
+		"RightFoot"
+	],
+	"rests": {
+		"monk": [
+			[
+				0.0,
+				0.3347,
+				0.0
+			],
+			[
+				0.0,
+				0.3965,
+				0.0
+			],
+			[
+				0.0,
+				0.5006,
+				0.0
+			],
+			[
+				0.0,
+				0.584,
+				0.0
+			],
+			[
+				0.0,
+				0.617,
+				-0.0041
+			],
+			[
+				0.1171,
+				0.5737,
+				-0.0041
+			],
+			[
+				0.1744,
+				0.4766,
+				-0.0206
+			],
+			[
+				0.1936,
+				0.3956,
+				0.0742
+			],
+			[
+				-0.1171,
+				0.5737,
+				-0.0041
+			],
+			[
+				-0.1744,
+				0.4766,
+				-0.0206
+			],
+			[
+				-0.1936,
+				0.3956,
+				0.0742
+			],
+			[
+				0.0534,
+				0.3347,
+				0.0
+			],
+			[
+				0.058,
+				0.1774,
+				0.0103
+			],
+			[
+				0.0683,
+				0.0404,
+				0.0124
+			],
+			[
+				-0.0534,
+				0.3347,
+				0.0
+			],
+			[
+				-0.058,
+				0.1774,
+				0.0103
+			],
+			[
+				-0.0683,
+				0.0404,
+				0.0124
+			]
+		],
+		"bard": [
+			[
+				0.0,
+				0.3307,
+				0.0
+			],
+			[
+				0.0,
+				0.3931,
+				0.0
+			],
+			[
+				0.0,
+				0.4997,
+				0.0
+			],
+			[
+				0.0,
+				0.5855,
+				0.0
+			],
+			[
+				0.0,
+				0.6188,
+				-0.0042
+			],
+			[
+				0.1182,
+				0.5751,
+				-0.0042
+			],
+			[
+				0.188,
+				0.4984,
+				-0.0325
+			],
+			[
+				0.1713,
+				0.5179,
+				0.0832
+			],
+			[
+				-0.1182,
+				0.5751,
+				-0.0042
+			],
+			[
+				-0.0925,
+				0.5292,
+				0.0926
+			],
+			[
+				-0.0263,
+				0.4919,
+				0.1872
+			],
+			[
+				0.0527,
+				0.3307,
+				0.0
+			],
+			[
+				0.0572,
+				0.1753,
+				0.0104
+			],
+			[
+				0.0676,
+				0.0399,
+				0.0125
+			],
+			[
+				-0.0527,
+				0.3307,
+				0.0
+			],
+			[
+				-0.0572,
+				0.1753,
+				0.0104
+			],
+			[
+				-0.0676,
+				0.0399,
+				0.0125
+			]
+		],
+		"druid": [
+			[
+				0.0,
+				0.3276,
+				0.0
+			],
+			[
+				0.0,
+				0.3906,
+				0.0
+			],
+			[
+				0.0,
+				0.4998,
+				0.0
+			],
+			[
+				0.0,
+				0.588,
+				0.0
+			],
+			[
+				0.0,
+				0.6216,
+				-0.0042
+			],
+			[
+				0.1255,
+				0.5775,
+				-0.0042
+			],
+			[
+				0.187,
+				0.4762,
+				-0.021
+			],
+			[
+				0.2075,
+				0.3918,
+				0.0756
+			],
+			[
+				-0.1255,
+				0.5775,
+				-0.0042
+			],
+			[
+				-0.1922,
+				0.4706,
+				-0.0315
+			],
+			[
+				-0.205,
+				0.4368,
+				0.1176
+			],
+			[
+				0.0556,
+				0.3276,
+				0.0
+			],
+			[
+				0.0605,
+				0.1736,
+				0.0105
+			],
+			[
+				0.071,
+				0.0422,
+				0.0126
+			],
+			[
+				-0.0556,
+				0.3276,
+				0.0
+			],
+			[
+				-0.0605,
+				0.1736,
+				0.0105
+			],
+			[
+				-0.071,
+				0.0422,
+				0.0126
+			]
+		]
+	},
+	"poses": {
+		"Stand": {
+			"of": "monk",
+			"turns": "AAAAAAAAAAAAAAAAAACAP4n5DjwAAAAAAAAAAIH9fz+J+Q48AAAAAAAAAACB/X8/jfkOPAAAAAAAAAAAgf1/PyDjDjxt8Q49DKyfOZXVfz+F+Q48hfmOr4L9/7KB/X8/tfkOPLUcgbKewX2ygf1/P+f5Djy2aE2z5uaUM4H9fz+F+Q48hfmOL4L9/zKB/X8/tfkOPLUcgTKewX0ygf1/P+f5Djy2aE0z5uaUs4H9fz+jroa7ej8KOpAqLTzH+38/I3GZO1T06jjWT0e8bvp/PwEAgDKAAgAyAf+jsAAAgD+jroa7ej8KupAqLbzH+38/I3GZO1T06rjWT0c8bvp/PwEAgDKAAgCyAf+jMAAAgD8=",
+			"low": -0.0006,
+			"face": [
+				"open",
+				"glad",
+				"smile"
+			],
+			"hips": [
+				0.0,
+				0.0,
+				0.0
+			]
+		},
+		"Walk": {
+			"of": "monk",
+			"turns": "inBvuuxVVj02xo68OJx/P6g4xjxUVxa8qCGMvHbgfz+oOMY8U1cWvKchjLx24H8/qjjGPFJXFrymIYy8duB/P/7+DzzMwgs82pGHvBzyfz/KVPU9+CJKPSq41jzzwH0/ZGZbPSmlXjxpQvo78Zl/P25mWz1RpV48mUL6O/GZfz9hnP69qNJtPf64Mr0hVX0/eYYcvQUWGjtlNoe93EB/P1+GHL37FRo7YTaHvdxAfz9jsGC+YpQQvH9SWDxounk/B/IqPnzVMTxmohK8xWF8PxEAQLTqfw215M/MtAAAgD/iLn2+YcJCPKWcprx3+nc/5DbuPmSgC70xyMA6km9iP17hpD1Sxfo1l+toNUUrfz8=",
+			"low": -0.0006,
+			"face": [
+				"open",
+				"glad",
+				"smile"
+			],
+			"hips": [
+				0.0,
+				-0.0247,
+				0.0
+			]
+		},
+		"Wave": {
+			"of": "monk",
+			"turns": "AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAA0fIOvRTYfz8AAAAAAAAAANHyDr0U2H8/Fdh/MdPyDq/R8g69FNh/P9PyjrymsJ+50Heyvaz8fj8wDBw+ylKJvo8/8T0JpHE/JQwYPUfusb7QfgM9D7dvP//XujzJq8U7xUJSPFzofz/+jhW/qZRrve6LC7/YORk/4sYRv/OM0r1e5Ai/96UdP4doLj8cMPI9vtA0P2dIG76jroa7ej8KOpAqLTzH+38/I3GZO1T06jjWT0e8bvp/PwEAgDKAAgAyAf+jsAAAgD+jroa7ej8KupAqLbzH+38/I3GZO1T06rjWT0c8bvp/PwEAgDKAAgCyAf+jMAAAgD8=",
+			"low": -0.0006,
+			"face": [
+				"happy",
+				"up",
+				"grin"
+			],
+			"hips": [
+				0.0,
+				0.0,
+				0.0
+			]
+		},
+		"Cheer": {
+			"of": "monk",
+			"turns": "AAAAAAAAAAAAAAAAAACAPxgOer0AAAAAAAAAAMOFfz8YDnq9AAAAAAAAAADDhX8/Fg56vQAAAAAAAAAAw4V/P342F75cRNO727MwvXTyfD84/Sa/AOaXPTjgCz9/IgU/tFUhv4toHT7wTAU/9BYOP4pBLz+j12K+TzsuvwhXDb44/Sa/AOaXvTjgC79/IgU/tFUhv4toHb7wTAW/9BYOP4pBLz+j12I+TzsuPwhXDb4LHiq9ShCKPRQG1jzMG38/EIEVvV1bhz2YpEc7o0R/P+36+D3ay409qEgLvA55fT9iAI29HHp8vbW7or13F34/qBcCP4Ru/b09bh28/i1aP6MJtz7gXoW9asrMPBRqbj8=",
+			"low": -0.0042,
+			"face": [
+				"happy",
+				"up",
+				"grin"
+			],
+			"hips": [
+				0.0,
+				0.0124,
+				0.0103
+			]
+		},
+		"Sit": {
+			"of": "monk",
+			"turns": "T15WvQAAAAAAAAAAL6Z/PzH4jjwAAAAAAAAAAAX2fz8x+I48AAAAAAAAAAAF9n8/M/iOPAAAAAAAAAAABfZ/PzL4jjwAAAAAAAAAAAX2fz+FYbY87AqpvoejhT3L/3A/Vm9Hvu8t7r7KP8C9HcBbPx1lyr7DJAC/tVz/Pj89Fj+FYbY87AqpPoejhb3L/3A/Vm9Hvu8t7j7KP8A9HcBbPx1lyr7DJAA/tVz/vj89Fj+NbPC+uEcqP5FhBb8OI4M+4u/HPlNm/L5pVjE/A7+0vm3O9b68Svk9pC+KPUW5XT9FbvA+CjUzP6QK/L6/RV6+0V23vrbV6b48rjs/oYK1Pm3O9b6+Svm97S+KvUS5XT8=",
+			"low": -0.0226,
+			"face": [
+				"open",
+				"glad",
+				"smile"
+			],
+			"hips": [
+				0.0,
+				-0.269,
+				0.0
+			]
+		},
+		"Chair": {
+			"of": "monk",
+			"turns": "0fIOvQAAAAAAAAAAFNh/P2j4jjwAAAAAAAAAAAX2fz9o+I48AAAAAAAAAAAF9n8/Z/iOPAAAAAAAAAAABfZ/P2T4jjwAAAAAAAAAAAX2fz98jwq+RA3YvrKhrbx3bWU/r708vXy3ub4ZCzM9qgJuP9s9zr7LlP2+SgkCPxILFD98jwq+RA3YPrKhrTx3bWU/r708vXy3uT4ZCzO9qgJuP9s9zr7LlP0+SgkCvxILFD/MOxy/i8NqPdzsMD3Q9kk/e8hnvDxprj0+6Aa9ped+P2Kk6zXEfbI9bZP0M6EGfz/MOxy/i8NqvdzsML3Q9kk/e8hnvDxprr0+6AY9ped+P2Kk6zXEfbK9bZP0s6EGfz8=",
+			"low": 0.1644,
+			"face": [
+				"open",
+				"glad",
+				"smile"
+			],
+			"hips": [
+				0.0,
+				0.0376,
+				0.0819
+			]
+		},
+		"Bow": {
+			"of": "bard",
+			"turns": "AAAAAAAAAAAAAAAAAACAP87QMT4AAAAAAAAAAF0cfD/O0DE+AAAAAAAAAABdHHw/ztAxPgAAAAAAAAAAXRx8P9SvtD2zFfu8BkszvXGifj9O8/i74R8Uv5KKNr6svEs/fx7HPqdDg74/4Kk9m4hhP22oAr6goCe/LYGMPl1MMT+J8gk9tvR7P6buxr21mBO+RHPavpolF7+sQa28mE0vPy06Wz6GtWI/FenSvhjecrwpVIa+dXbYPWmPFD3PXnU/fXjzPJK/9T3gWbO8fPl9P+P4YrRwlvk949+6tIIXfj/hbxG+YdvTvYx6pb2+Kns/HR7IPnrzHb4IahI81UpoP4zuQT5QAPW9fH++PGhseT8=",
+			"low": -0.0043,
+			"face": [
+				"happy",
+				"glad",
+				"smile"
+			],
+			"hips": [
+				0.0,
+				-0.027,
+				-0.0125
+			]
+		},
+		"Cast": {
+			"of": "druid",
+			"turns": "AAAAAAAAAAAAAAAAAACAP6qZDr0xxo49lYsfO4g4fz+omQ69McaOPZSLHzuIOH8/qpkOvTHGjj2Qix87iDh/P25Rjr1GlI08wDqfO/xWfz+e5/m+qqmpPXjClD7cnlE/Ru0Tv4QBNr3EDJw+GnxBPwh8Cb+QM5W9CBJAP2PbwT4kwKW+b6FwPa+2aL5OpGo/rsu0vuM8tz0kC2y+9/1mP7dQGb4U0os9S+oNPmEBej+iNkG+h5SXPVFiKj3YdXo/D07PvTiMnT36Zyw8huh9P43OibSofrI9RHOmtJ4Gfz9noJC9k6ArvvPGyr11c3o/TMFRPiCKTr5jBcO8Ox51P5J3RrRpY0O+eUKSM+xLez8=",
+			"low": 0.0,
+			"face": [
+				"wide",
+				"angry",
+				"a"
+			],
+			"hips": [
+				0.0,
+				-0.0189,
+				0.0
+			]
+		},
+		"Punch": {
+			"of": "monk",
+			"turns": "AAAAAHzcjj0AAAAAXGB/P5Ogcj0TRHc+m/lxvLLudz+ToHI9E0R3Ppv5cbyy7nc/maByPRNEdz6j+XG8su53P9s3UTyXH7Q9JSOkvHbvfj8ovcA+FhSoPl+LbD1hSV0/ezWEvZLq0D3V8ao7zx9+Py0kDL/0nQM/8mCwvlA1ED+XlQ6/tiYgP1E+FT5BxwY/DLe8vsLK9j5+jI+8dm9LPzhyCr+Alwg/izq7vo6mCT/kSJa+AtlIPVlYRz1pFXQ/odnDvbx9eD0YqmA8LVR+P6sPg7RW3I492SPBtFxgfz/7c5W7wvw7vn+AJL5jQ3g/OVjhPqcbhb7mZhi95dFbP1gePz5g/VC+hH4iPR7OdT8=",
+			"low": -0.0025,
+			"face": [
+				"narrow",
+				"angry",
+				"a"
+			],
+			"hips": [
+				0.0,
+				-0.0371,
+				0.0062
+			]
+		},
+		"Sneak": {
+			"of": "monk",
+			"turns": "fNyOPQAAAAAAAAAAXGB/P78IZj52jVU9pneVu84YeT+/CGY+do1VPal3lbvOGHk/vAhmPnaNVT2jd5W7zhh5P9RETD2TRZy9Qe5LvYmdfj9qGVi+b1hrvnGrUz3023I/EHaPvj88j75sOLE8PwNrP2UnrLyMJR+/PEOPPkk2Oz8Q0V++0rulPtIDgbyJoWs/0eeRvkYEvT4kwKo8gGRiP2lIcb0+kzE/zuqHvknBKj+S+b2+0H8JvBevp7tOtm0/LwyGvWYXVrughOS8j1l/Py4AwLPq/za16o/ytAAAgD9zdx+9OGUwOnDtsbtVzX8/ZQgJPz1d/LzKg3A8Og9YP7yxlT4IbpM1hSYoNWTQdD8=",
+			"low": -0.0198,
+			"face": [
+				"side",
+				"up",
+				"flat"
+			],
+			"hips": [
+				0.0,
+				-0.0515,
+				0.0
+			]
+		},
+		"Hurt": {
+			"of": "monk",
+			"turns": "AAAAAAAAAAAAAAAAAACAP1JuRD5Y7T29K2+AvN/uej9SbkQ+Vu09vStvgLzf7no/VG5EPlbtPb0rb4C83+56P1OFeT53XTA5OvVxvZTSdz/esKc+cT+qvhVwuD3DOmE/L2JgPluZyr7TGXq8CUhkPyCqWD4jMkm9YRYJPam9eT/wVSE8U8LJPoSLBj0tH2s/PjYlvaqf1z4wX5I9DD1nP0Jzl76uGOg+ipHQPnNOPD/igwu/QeFfPQI8oT1hPFU/xmY7Pr986z3dBWi8QOx5PyrttTXhEdY9NPldtACZfj+fU6K+n7xVvLWBxL07hnE/kqMiP62/Ab5juGW8ZvxCP6FVhD4mEU+9C/FdPCLwdj8=",
+			"low": -0.0033,
+			"face": [
+				"shut",
+				"sad",
+				"frown"
+			],
+			"hips": [
+				0.0,
+				-0.1138,
+				-0.0062
+			]
+		},
+		"Sleep": {
+			"of": "monk",
+			"turns": "9QQ1vwAAAAAAAAAA8QQ1P37zJ78AAAAAAAAAAKQ0QT9+8ye/AAAAAAAAAACkNEE/fvMnvwAAAAAAAAAApDRBP+nVEr8AAAAAAAAAAPKzUT8SOS8/ePoEP2f/e75pneW+w5EfvzE/tr5bXJc+lGAhP4n3Oz/AViM/m9HbvWSEUr6NDzo/NUnBvpgsmT7Usfq+4JI/P1x4876Wko8+9Ei8voj3Oz/CViO/pdHbPWKEUr5qyD+/9hvKPbVzkL3btCY/YJspvxNamz2Xlc+9tf48P7eQGL+joeM9uYirPQR2Sj9qyD+/9hvKvbVzkD3btCY/YJspvxNam72Xlc89tf48P7eQGL+joeO9uYirvQR2Sj8=",
+			"low": -0.0438,
+			"face": [
+				"shut",
+				"glad",
+				"smile"
+			],
+			"hips": [
+				0.0,
+				-0.2554,
+				0.0193
+			]
+		}
+	}
+}

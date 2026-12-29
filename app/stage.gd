@@ -152,17 +152,17 @@ func go(to: String) -> void:
 	if _ground:
 		vp.remove_child(_ground)
 		_ground.queue_free()
-	place = to if PLACES.has(to) or room else "Dungeon"
+	place = to if PLACES.has(to) or Mine.has(to, "place") or (room and to == ROOM) else ROOM if room else "Dungeon"
 	_flat.clear()
 	_ground = Node3D.new()
 	vp.add_child(_ground)
-	var built: Node3D = Room.build(room) if place == ROOM else (load("res://sets/%s.glb" % PLACES[place].file) as PackedScene).instantiate()
+	var built: Node3D = _theirs() if Mine.has(place) else Room.build(room) if place == ROOM else (load("res://sets/%s.glb" % PLACES[place].file) as PackedScene).instantiate()
 	_ground.add_child(built)
 	_solid.clear()
-	for s: Array in (Room.solid(room) if place == ROOM else PLACES[place].get("solid", [])):
+	for s: Array in ([] if Mine.has(place) else Room.solid(room) if place == ROOM else PLACES[place].get("solid", [])):
 		_solid.append(_bounds(PackedVector2Array(s) if s[0] is Vector2 else _round_one(Vector2(s[0], s[1]), s[2]) if s.size() == 3
 			else PackedVector2Array([Vector2(s[0], s[1]), Vector2(s[2], s[1]), Vector2(s[2], s[3]), Vector2(s[0], s[3])])))
-	for m: MeshInstance3D in built.find_children("*", "MeshInstance3D", true, false):
+	for m: MeshInstance3D in [] if Mine.has(place) else built.find_children("*", "MeshInstance3D", true, false):
 		var mat := m.mesh.surface_get_material(0) as BaseMaterial3D
 		mat.vertex_color_use_as_albedo = true
 		if m.name.begins_with("Glow"):
@@ -174,6 +174,15 @@ func go(to: String) -> void:
 			mat.diffuse_mode = BaseMaterial3D.DIFFUSE_LAMBERT_WRAP
 			mat.metallic_specular = 0.25
 	relight(lit)
+
+## Somebody's own place.
+func _theirs() -> Node3D:
+	var n := Node3D.new()
+	var m := MeshInstance3D.new()
+	m.mesh = Mine.mesh(place)
+	if m.mesh:
+		n.add_child(m)
+	return n
 
 ## The place of a kept panel: with it comes the room of its game night, if it has one.
 func go_as(s: Dictionary) -> void:
@@ -202,7 +211,7 @@ func open_up(wide: bool) -> void:
 
 ## What is under a place on its card.
 func card_of(at: String) -> Texture2D:
-	return load("res://sets/%s.png" % PLACES[at].file) if PLACES.has(at) else ImageTexture.create_from_image(Room.picture(room))
+	return load("res://sets/%s.png" % PLACES[at].file) if PLACES.has(at) else Mine.picture(at) if at.begins_with("+") else ImageTexture.create_from_image(Room.picture(room))
 
 ## What shines is one mesh. Its windows and the far hills get a surface (and a flat colour) of their own, for the light to change;
 ## flames, bulbs and snow stay as they are.
@@ -251,7 +260,7 @@ static func _far_in(c: Color, from: Dictionary, to: Dictionary) -> Color:
 
 ## The light and the lamps a place has of its own, in the words of PLACES.
 static func own_of(at: String, room_: Dictionary) -> Dictionary:
-	return PLACES[at] if PLACES.has(at) else Room.light_of(room_) if room_ else PLACES.Dungeon
+	return PLACES[at] if PLACES.has(at) else Mine.DAY if Mine.has(at, "place") else Room.light_of(room_) if room_ else PLACES.Dungeon
 
 func relight(to: String) -> void:
 	stop_trying()
@@ -690,9 +699,9 @@ func put(list: Array) -> void:
 	var before := things.duplicate()
 	things.clear()
 	for w: Variant in list:
-		if not w is Dictionary or not w.get("kind", "") in Thing.KINDS or things.size() >= MOST_THINGS:
+		if not w is Dictionary or not Thing.there(w.get("kind", "")) or things.size() >= MOST_THINGS:
 			continue
-		var same := before.filter(func(t: Thing) -> bool: return t.kind == w.kind)
+		var same := before.filter(func(t: Thing) -> bool: return t.kind == w.kind and t.fresh())
 		var t: Thing = same[0] if same else Thing.new(w.kind)
 		before.erase(t)
 		if not t.node.get_parent():

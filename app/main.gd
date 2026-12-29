@@ -42,9 +42,9 @@ var _back: Array[Dictionary] = []
 var _lights_open := false  ## on the page Place: the lights to pick from, instead of the places
 var _light_pics := {}  ## the scene as it is now, small, in every light
 var _light_of := {}  ## the scene those pictures show
-var _adding := "Characters"  ## on the page Add: "Characters", "Objects", or "Here" for what is in the scene
+var _adding := "Characters"  ## on the page Add: "Characters" or "Objects" (Panel Friends), "Yours" (Your Models), or "Here" for what is in the scene
 var _clones := ""  ## on the page Add: whose clones are shown, instead of everybody
-var _clone: CloneMaker
+var _clone: Control  ## the page Clone, or the one that greets a new model (hello.gd): only one is open
 var _clone_shut := -1000
 var _went_back := -1000  ## when Android's Back was last dealt with
 var _back_frame := -10
@@ -408,25 +408,23 @@ func show_tab(t: String) -> void:
 			else:
 				_head("Pick a place")
 				_grid("place", ([Stage.ROOM] if stage.room else []) + Stage.PLACES.keys(), stage.place, set_place)
+				if Mine.of("place"):
+					_head("Your Models")
+					_grid("place", Mine.of("place"), stage.place, set_place)
 		"Add":
 			var many := stage.people.size() + stage.things.size()
 			if _adding == "Here" and many == 0:
 				_adding = "Characters"
-			if many > 0 or not _known().is_empty():
-				var parts := GridContainer.new()
-				parts.name = "Parts"
-				for h: String in ["Characters", "Objects"] + (["Here"] if many > 0 else []):
-					var b := _button("In scene (%d)" % many if h == "Here" else h, func() -> void: _adding = h; show_tab.call_deferred("Add"))
-					b.toggle_mode = true
-					b.set_pressed_no_signal(h == _adding)
-					b.clip_text = true
-					parts.add_child(b)
-				_list.add_child(parts)
-			else:
+			var ours := _adding in ["Characters", "Objects"]
+			_parts("Parts", {Characters = "Panel Friends", Yours = "Your Models"}.merged({Here = "In scene (%d)" % many} if many > 0 else {}), "Characters" if ours else _adding)
+			if ours and (many > 0 or not _known().is_empty()):
+				_parts("Kinds", {Characters = "Characters", Objects = "Objects"}, _adding)
+			elif ours:
 				_adding = "Characters"  # the first start: somebody first
 			match _adding:
 				"Here": _everyone_here()
 				"Objects": _objects()
+				"Yours": _yours()
 				_: _bring_in()
 		"Move":
 			_map = StageMap.new()
@@ -492,17 +490,26 @@ func show_tab(t: String) -> void:
 	for b: Button in _list.find_children("*", "Button", true, false):
 		b.mouse_filter = MOUSE_FILTER_PASS  # a thumb that starts on a button can still scroll
 
+## The buttons beside each other that pick what the page Add shows: {what: its name}.
+func _parts(name_: String, all: Dictionary, now: String) -> void:
+	var g := GridContainer.new()
+	g.name = name_
+	for h: String in all:
+		var b := _button(all[h], func() -> void: _adding = h; show_tab.call_deferred("Add"))
+		b.toggle_mode = true
+		b.set_pressed_no_signal(h == now)
+		b.clip_text = true
+		if name_ == "Kinds":  # the second row is quieter
+			b.set_meta("low", true)
+			for s in ["pressed", "hover_pressed"]:
+				b.add_theme_stylebox_override(s, _flat(INK, 22, 3))
+		g.add_child(b)
+	_list.add_child(g)
+
 func _bring_in() -> void:
 	if stage.people.is_empty():
 		_head("Who comes in?")
-	var full := stage.people.size() >= stage.most
-	if full and not stage.gate:
-		_note("Six is the most in a normal panel. For a big battle, open it up: twice as wide, with room for twelve.")
-		var open := _button("Open the gatefold", set_gate.bind(true), true)
-		open.name = "Gate"
-		_list.add_child(open)
-	elif full:
-		_note("The gatefold is full: %d is the most. Take someone out first." % stage.most)
+	var full := _is_full()
 	if _clones != "" and Paint.clones_of(_clones).is_empty():
 		_clones = ""
 	if _clones != "":
@@ -518,8 +525,48 @@ func _bring_in() -> void:
 		if not _own_files:
 			_far()
 			return
+	if _known().is_empty():
+		_file_buttons("Files" if web.waiting().is_empty() else "Files2")
+	var friends := _friends()
+	if friends:  # everybody opened once stays here to pick from, also when the panel is full
+		var clone := _button("Clone", open_clone)
+		clone.name = "Clone"
+		_list.add_child(clone)
+		_people(friends, full)
+	if not _known().is_empty() and not web.waiting().is_empty():
+		_head("More to get" if friends else "To get")
+		_list.add_child(_get_all())
+	_far()
+
+## Says so when nobody else fits in, with the way to more room.
+func _is_full() -> bool:
+	var full := stage.people.size() >= stage.most
+	if full and not stage.gate:
+		_note("Six is the most in a normal panel. For a big battle, open it up: twice as wide, with room for twelve.")
+		var open := _button("Open the gatefold", set_gate.bind(true), true)
+		open.name = "Gate"
+		_list.add_child(open)
+	elif full:
+		_note("The gatefold is full: %d is the most. Take someone out first." % stage.most)
+	return full
+
+## Cards of characters to tap, each clone behind the arrow of its own.
+func _people(who: Array, full: bool) -> void:
+	var g := _grid("who", who, "", add)
+	for i in who.size():
+		if not Paint.clones_of(_body(who[i])).is_empty():
+			_arrow(g.get_child(i), _body(who[i]))
+	if full:
+		_gray(g)
+
+func _gray(g: GridContainer) -> void:
+	for b: Button in g.get_children():
+		b.disabled = true
+		b.modulate.a = 0.45
+
+func _file_buttons(name_: String) -> void:
 	var g := GridContainer.new()
-	g.name = "Files" if _known() or web.waiting().is_empty() else "Files2"
+	g.name = name_
 	for b: Button in [_button("Open files", pick_hero), _button("Import a folder", pick_folder)]:
 		b.clip_text = true
 		g.add_child(b)
@@ -531,22 +578,76 @@ func _bring_in() -> void:
 		again.clip_text = true
 		again.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		_list.add_child(again)
-	if not _known().is_empty():  # everybody opened once stays here to pick from, also when the panel is full
+
+## "Your Models": everything somebody brought in, characters, objects and places together.
+func _yours() -> void:
+	var g := GridContainer.new()
+	g.name = "Files"
+	var new := _button("Bring one in", pick_model)
+	for s in [["normal", BACK], ["hover", CARD]]:
+		var box := _flat(s[1])
+		box.border_color = GOLD
+		box.set_border_width_all(2)
+		new.add_theme_stylebox_override(s[0], box)
+	new.add_theme_color_override("font_color", GOLD)
+	for b: Button in [new, _button("How to make one", how_to)]:
+		b.clip_text = true
+		g.add_child(b)
+	_list.add_child(g)
+	if _clones != "" and Paint.clones_of(_clones).is_empty():
+		_clones = ""
+	if _clones != "":
+		_clones_here(_is_full())
+		return
+	var people := Mine.of("character") + _files_only()
+	if people.is_empty() and Mine.all().is_empty():
+		_note("Your own characters, objects and places. Let an AI chat make one, or use any 3D program, and bring in the .glb file. They stay on this device.")
+	if people:
+		_head("Characters")
+		var full := _is_full()
+		_people(people, full)
+	if Mine.of("thing"):
+		_head("Objects")
+		var many := stage.things.size() >= Stage.MOST_THINGS
+		if many:
+			_note("The scene is full: %d objects are the most. Take one out first." % Stage.MOST_THINGS)
+		var things := _grid("thing", Mine.of("thing"), "", add_thing)
+		if many:
+			_gray(things)
+	if Mine.of("place"):
+		_head("Places")
+		_grid("place", Mine.of("place"), stage.place, set_place)
+	for grid in _list.get_children():
+		if grid is GridContainer and grid.has_meta("keys"):
+			for i in grid.get_child_count():
+				if Mine.has(grid.get_meta("keys")[i]):
+					_pencil(grid.get_child(i), grid.get_meta("keys")[i])
+	if _files_only() and _friends().is_empty():  # else it's with Panel Friends
 		var clone := _button("Clone", open_clone)
 		clone.name = "Clone"
 		_list.add_child(clone)
-		_grid("who", _known(), "", add)
-		for i in _known().size():
-			if not Paint.clones_of(_body(_known()[i])).is_empty():
-				_arrow(_list.get_node("Grid").get_child(i), _body(_known()[i]))
-		if full:
-			for b: Button in _list.get_node("Grid").get_children():
-				b.disabled = true
-				b.modulate.a = 0.45
-		if not web.waiting().is_empty():
-			_head("More to get")
-			_list.add_child(_get_all())
-	_far()
+	_head("Files of Panel Friends")
+	_file_buttons("Files2")
+
+## The small pencil on the card of somebody's own model: its name, its size, or away with it.
+func _pencil(card: Button, key: String) -> void:
+	var b := Button.new()
+	b.name = "Pencil"
+	b.focus_mode = FOCUS_NONE
+	b.set_anchors_and_offsets_preset(PRESET_TOP_RIGHT)
+	b.offset_left = -44
+	b.offset_bottom = 44
+	for s in ["normal", "hover", "pressed"]:
+		b.add_theme_stylebox_override(s, StyleBoxEmpty.new())
+	b.pressed.connect(change_model.bind(key))
+	_asleep(card, b)
+	b.draw.connect(func() -> void:
+		var c := Vector2(b.size.x - 18, 18)
+		b.draw_circle(c, 14, GOLD, true, -1, true)
+		var d := Vector2(1, -1).normalized()
+		var n := Vector2(1, 1).normalized() * 2.6
+		b.draw_colored_polygon(PackedVector2Array([c + d * 7.5 + n, c + d * 7.5 - n, c - d * 3.5 - n, c - d * 7.5, c - d * 3.5 + n]), DARK))
+	card.add_child(b)
 
 func _get_all() -> Button:
 	var all := web.waiting()
@@ -559,11 +660,9 @@ func _objects() -> void:
 	var full := stage.things.size() >= Stage.MOST_THINGS
 	if full:
 		_note("The scene is full: %d objects are the most. Take one out first." % Stage.MOST_THINGS)
-	_grid("thing", Thing.KINDS, "", add_thing)
+	var g := _grid("thing", Thing.KINDS, "", add_thing)
 	if full:
-		for b: Button in _list.get_node("Grid").get_children():
-			b.disabled = true
-			b.modulate.a = 0.45
+		_gray(g)
 
 func add_thing(kind: String) -> void:
 	if _busy or stage.things.size() >= Stage.MOST_THINGS:
@@ -664,6 +763,11 @@ func can_come() -> bool:
 	return tab == "Add" and making == "Panel" and not _busy and stage.people.size() < stage.most and not is_instance_valid(_import) and not is_instance_valid(_clone)
 
 ## A hero with clones has a small down arrow on their card.
+func _asleep(card: Button, b: Button) -> void:
+	var off := [false]  # a touch goes on to the card under a small button, which would bring the hero in too: it sleeps meanwhile
+	b.button_down.connect(func() -> void: off[0] = card.disabled; card.disabled = true)
+	b.button_up.connect(func() -> void: card.set_deferred("disabled", off[0]))
+
 func _arrow(card: Button, body: String) -> void:
 	var b := Button.new()
 	b.name = "Arrow"
@@ -675,9 +779,7 @@ func _arrow(card: Button, body: String) -> void:
 		_clones = body
 		_tray.scroll_vertical = 0
 		show_tab.call_deferred("Add"))
-	var off := [false]  # a touch goes on to the card under the arrow, which would bring the hero in too: it sleeps meanwhile
-	b.button_down.connect(func() -> void: off[0] = card.disabled; card.disabled = true)
-	b.button_up.connect(func() -> void: card.set_deferred("disabled", off[0]))
+	_asleep(card, b)
 	b.draw.connect(func() -> void:
 		var mid := Vector2(b.size.x - 18, 18)
 		b.draw_circle(mid, 14, GOLD, true, -1, true)
@@ -721,7 +823,9 @@ func open_clone(key := "") -> void:
 		return
 	if key == "":
 		var here := _body(_who().key) if _who() else ""
-		key = here if here != "" else _body(_known()[0])
+		key = here if here != "" and not here.begins_with("+") else _body(_files()[0]) if _files() else ""
+	if key == "" or key.begins_with("+"):
+		return
 	_clone = CloneMaker.new(self, key)
 	_clone.tree_exiting.connect(func() -> void: _clone_shut = Time.get_ticks_msec())
 	add_child(_clone)
@@ -747,6 +851,7 @@ func cloned(key: String, gone := false) -> void:
 		await _renew_clones(_body(key), key)
 	_busy = false
 	_clones = _body(key)
+	_adding = "Characters" if _is_friend(key) else "Yours"
 	_arrange()
 	show_tab("Add")
 	_clones = _body(key)  # show_tab from another page shuts it
@@ -897,14 +1002,15 @@ func _note(t: String) -> void:
 	l.add_theme_color_override("font_color", DIM)
 	_list.add_child(l)
 
-func _grid(kind: String, names: Array, now: String, do: Callable) -> void:
+func _grid(kind: String, names: Array, now: String, do: Callable) -> GridContainer:
 	if names.is_empty():
 		_note("Nobody is here yet. Get characters first.")
-		return
+		return null
 	var g := GridContainer.new()
 	g.name = "Grid"
+	g.set_meta("keys", names)
 	for n: String in names:
-		var b := _button(n.capitalize() if kind in ["pose", "thing"] else _title(n) if kind == "who" else n, do.bind(n))
+		var b := _button(Mine.title(n) if n.begins_with("+") else n.capitalize() if kind in ["pose", "thing"] else _title(n) if kind == "who" else n, do.bind(n))
 		b.toggle_mode = true
 		b.set_pressed_no_signal(n == now)
 		b.icon = stage.card_of(n) if kind == "place" else _face_of(n) if kind == "who" else Thing.picture(n) if kind == "thing" else _light_pics.get(n, _sky_card(n)) if kind == "light" else small.get(kind + ":" + n)
@@ -918,6 +1024,7 @@ func _grid(kind: String, names: Array, now: String, do: Callable) -> void:
 			b.add_theme_stylebox_override(s, _flat(GOLD if "pressed" in s else CARD, 12, 5))
 		g.add_child(b)
 	_list.add_child(g)
+	return g
 
 func _columns() -> void:
 	if _map:
@@ -930,23 +1037,27 @@ func _columns_of(g: GridContainer) -> void:
 	var pictures := g.get_child(0).has_meta("picture")
 	if pictures:
 		g.columns = 3 if upright or _tray_w >= 280 else 2
-	elif g.name in ["Styles", "Parts"]:
+	elif g.name in ["Styles", "Parts", "Kinds"]:
 		g.columns = g.get_child_count()
-	elif g.name == "Files":
+	elif String(g.name).begins_with("Files"):
 		g.columns = 2 if _tray_w >= 280 else 1
 	elif _map:
 		g.columns = 3 if _tray_w >= 280 else 2
 	else:
 		g.columns = 2 if _tray_w >= 230 else 1
-	var tight := g.name in ["Styles", "Parts"] and _tray_w < 300  # three names beside each other on a narrow page
+	var tight := g.name in ["Styles", "Parts"] and _tray_w < (300 if g.name == "Styles" else 340)  # three names beside each other on a narrow page
 	var gap := 4 if tight else 8
 	var w := floorf((_tray_w - 10 - (g.columns - 1) * gap) / g.columns)
 	g.add_theme_constant_override("h_separation", gap)
 	g.add_theme_constant_override("v_separation", 8)
 	for b: Button in g.get_children():
-		b.custom_minimum_size = Vector2(w, w * b.get_meta("high", 1.0) + 22 + fit_name(b, w - 10, 15) if pictures else 48.0)
+		b.custom_minimum_size = Vector2(w, w * b.get_meta("high", 1.0) + 22 + fit_name(b, w - 10, 15) if pictures else 40.0 if b.has_meta("low") else 48.0)
 		if tight:
 			b.add_theme_font_size_override("font_size", 13)
+			if g.name == "Parts":  # "Panel Friends" on two lines
+				b.clip_text = false
+				b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+				b.add_theme_constant_override("line_spacing", -3)
 			for n in ["normal", "hover", "pressed", "hover_pressed"]:
 				b.add_theme_stylebox_override(n, _flat(GOLD if "pressed" in n else CARD, 22, 3))
 
@@ -1089,7 +1200,7 @@ func _tapped(what: String, other: bool) -> void:
 		show_tab("Pose")
 
 ## The heroes kept in the app's own folder, each once: Every day's file, or else another style's.
-func _known() -> Array:
+func _files() -> Array:
 	var all := []
 	if DirAccess.dir_exists_absolute(HEROES):
 		for n in DirAccess.get_files_at(HEROES):
@@ -1099,6 +1210,21 @@ func _known() -> Array:
 					all.append(k)
 	return all
 
+## Everybody there is: our characters, and the ones people made.
+func _known() -> Array:
+	return _files() + Mine.of("character").filter(_has)
+
+## Ours, from the app's page: "Panel Friends".
+func _friends() -> Array:
+	return _files().filter(_is_friend)
+
+func _is_friend(key: String) -> bool:
+	return _body(key) in Web.FRIENDS or web.faces.has(_body(key))
+
+## Characters made for the app that aren't on its page: somebody was given their file. They belong under "Your Models".
+func _files_only() -> Array:
+	return _files().filter(func(k: String) -> bool: return not _is_friend(k))
+
 static func _base(key: String) -> String:
 	return key.get_slice("@", 0)
 
@@ -1107,10 +1233,20 @@ static func _body(key: String) -> String:
 	return _base(key).get_slice("~", 0)
 
 static func _glb(key: String) -> String:
+	if key.begins_with("+"):
+		return Mine.file(key) if Mine.has(key, "character") else ""
 	return HEROES.path_join(_file(_body(key), _style_of(key)) + ".glb")
 
+## The picture for its card.
+static func _png(key: String) -> String:
+	return Mine.png(key) if key.begins_with("+") else HEROES.path_join(key + ".png")
+
+## The body, from its file: one of ours, or somebody's own model.
+static func _read(key: String) -> Hero:
+	return Mine.hero(key) if key.begins_with("+") else Hero.load_file(_glb(key))
+
 static func _title(key: String) -> String:
-	return Paint.clones().get(_base(key), {}).get("name", _body(key))
+	return Mine.title(key) if key.begins_with("+") else Paint.clones().get(_base(key), {}).get("name", _body(key))
 
 static func _style_of(key: String) -> int:
 	return int(key.get_slice("@", 1)) if "@" in key else 2
@@ -1119,7 +1255,7 @@ static func _file(base: String, style: int) -> String:
 	return base if style == 2 else "%s@%d" % [base, style]
 
 static func _key(hero_name: String, style: int) -> String:
-	return _file(hero_name.validate_filename().replace("@", "").replace("~", ""), style)
+	return _file(hero_name.validate_filename().replace("@", "").replace("~", "").trim_prefix("+"), style)
 
 static func _has(key: String) -> bool:
 	return FileAccess.file_exists(_glb(key)) and FileAccess.get_size(_glb(key)) > 0 and (not "~" in key or Paint.clones().has(_base(key)))
@@ -1140,7 +1276,7 @@ static func _still_here(people: Array) -> Array:
 
 ## Joking, Every day or Boss fight, for the chosen one. A cat or a wolf has one body only.
 func _styles() -> void:
-	if stage.hero == null or stage.hero.small or stage.hero.beast:
+	if stage.hero == null or stage.hero.small or stage.hero.beast or stage.hero.guest:
 		return
 	var g := GridContainer.new()
 	g.name = "Styles"
@@ -1191,7 +1327,7 @@ func _become(p: Stage.Person, h: Hero, key: String) -> void:
 func _face_of(key: String) -> Texture2D:
 	if pics.has(key):
 		return pics[key]["face:Calm"]
-	var file := HEROES.path_join(key + ".png")
+	var file := _png(key)
 	return ImageTexture.create_from_image(Image.load_from_file(file)) if FileAccess.file_exists(file) else null
 
 func add(key: String) -> void:
@@ -1215,7 +1351,7 @@ func _person(key: String, many := false) -> Stage.Person:
 	tell("One moment...", 0)
 	for i in 3:
 		await get_tree().process_frame
-	var h := Hero.load_file(_glb(key)) if _has(key) else null
+	var h := _read(key) if _has(key) else null
 	if h == null:
 		tell("%s's file couldn't be read. Open it again." % _title(key), 6)
 		return null
@@ -1401,7 +1537,7 @@ func _kept() -> Dictionary:
 	var s: Variant = f.get_var() if f else null
 	if not s is Dictionary or not s.has("view"):
 		return {}
-	if not Stage.PLACES.has(s.get("street", "")) and not (s.get("street", "") == Stage.ROOM and s.get("room", {})):
+	if not Stage.PLACES.has(s.get("street", "")) and not Mine.has(str(s.get("street", "")), "place") and not (s.get("street", "") == Stage.ROOM and s.get("room", {})):
 		s.street = "Archway"  # kept by an app that had only that one
 	if not s.has("light"):
 		s.light = Stage.AS_MADE  # kept by an app without lights
@@ -1609,6 +1745,118 @@ func pick_hero() -> void:
 		elif _begin():
 			_import.these(Array(paths)))
 
+## Somebody's own model: any .glb there is.
+func pick_model() -> void:
+	_ask_for("Choose a 3D model", PackedStringArray(["*.glb;3D models"]), DisplayServer.FILE_DIALOG_MODE_OPEN_FILE, func(paths: PackedStringArray) -> void: open_hero(paths[0]))
+
+## The page for a model that comes in, once it can be read.
+func greet(path: String) -> void:
+	if _busy or is_instance_valid(_clone):
+		return
+	_busy = true
+	tell("Looking at the model...", 0)
+	for i in 3:
+		await get_tree().process_frame
+	var bytes := FileAccess.get_file_as_bytes(path)  # a copy of ours: on Android the file may be anywhere
+	var f := FileAccess.open(Hello.PART, FileAccess.WRITE)
+	var whole := f != null and not bytes.is_empty() and f.store_buffer(bytes)
+	if f:
+		f.close()
+	var got := Guest.read(Hello.PART) if whole else {wrong = "That file couldn't be opened."}
+	_busy = false
+	tell("")
+	if got.has("wrong"):
+		DirAccess.remove_absolute(Hello.PART)
+		tell(got.wrong, 7)
+		return
+	_open_page(Hello.new(self, got))
+
+func change_model(key: String) -> void:
+	if _busy or is_instance_valid(_clone):
+		return
+	var got := Guest.read(Mine.file(key))
+	if got.has("wrong"):
+		tell(got.wrong, 6)
+		return
+	_open_page(Hello.new(self, got, key))
+
+func how_to() -> void:
+	if not _busy and not is_instance_valid(_clone):
+		_open_page(How.new(self))
+
+func _open_page(page: Control) -> void:
+	_clone = page
+	_clone.tree_exiting.connect(func() -> void: _clone_shut = Time.get_ticks_msec())
+	add_child(_clone)
+
+## It is kept: a new one comes into the scene, a changed one is changed wherever it stands.
+func welcomed(key: String, new: bool) -> void:
+	var kind: String = Mine.all()[key].kind
+	_adding = "Yours"
+	pics.erase(key)
+	if new:
+		_open.visible = false
+		if kind == "place":
+			set_place(key)
+		elif kind == "thing" and stage.things.size() < Stage.MOST_THINGS:
+			add_thing(key)
+			return
+		elif kind == "character" and stage.people.size() < stage.most:
+			await add(key)
+			return
+		elif kind == "character":
+			_busy = true
+			var h := _read(key)
+			if h:
+				h.soften()
+				await _small_pictures(h, key)
+				h.free()
+			_busy = false
+		tell("%s is with Your Models." % Mine.title(key) if kind != "place" else "Welcome to %s!" % Mine.title(key), 5)
+	elif kind == "character":
+		_busy = true
+		var here := stage.people.filter(func(p: Stage.Person) -> bool: return p.key == key)
+		var first := _read(key)
+		if first:
+			first.soften()
+			await _small_pictures(first, key)
+			for p: Stage.Person in here:
+				var n := first if p == here[0] else _read(key)
+				if p != here[0]:
+					n.share(first)
+					n.light = first.light
+				elif _light(stage.people.find(p)):
+					n.lighten()
+				stage.swap(p, n)
+				wear(n, p.pose, p.mood)
+			if here.is_empty():
+				first.free()
+		_busy = false
+	else:
+		Thing.forget(key)
+		if kind == "place" and stage.place == key:
+			stage.go(key)
+		stage.put(stage.things.map(func(t: Thing) -> Dictionary: return t.state()))
+	stage.redraw()
+	_arrange()
+	show_tab.call_deferred("Add")
+
+## Somebody's own model is deleted: it leaves the scene too.
+func sent_away(key: String, gone: String) -> void:
+	for p: Stage.Person in stage.people.filter(func(q: Stage.Person) -> bool: return q.key == key):
+		stage.take_out(p)
+	var was := stage.place
+	Mine.remove(key)
+	pics.erase(key)
+	stage.put(stage.things.map(func(t: Thing) -> Dictionary: return t.state()))
+	if was == key:
+		stage.go("Archway")
+	stage.redraw()
+	_adding = "Yours"
+	_arrange()
+	show_tab.call_deferred("Add")
+	tell("%s is gone." % gone)
+
 ## A file of somebody who is here in a newer one: that is asked about first.
 func _is_older(path: String) -> bool:
 	var who := Import._who(path)
@@ -1625,6 +1873,7 @@ func _begin() -> bool:
 	if _busy or is_instance_valid(_import):
 		return false
 	_import = Import.new(self)
+	_friends_were = _friends()
 	_import.tree_exiting.connect(func() -> void: _clone_shut = Time.get_ticks_msec())
 	add_child(_import)
 	return true
@@ -1653,6 +1902,9 @@ func _ask_for(title: String, filters: PackedStringArray, mode: DisplayServer.Fil
 ## Reads a hero and keeps a copy in the app's own folder, so the file is asked for only once.
 func open_hero(path: String) -> void:
 	if _busy:
+		return
+	if Import._who(path).is_empty():  # not one of ours: somebody's own model
+		await greet(path)
 		return
 	_busy = true
 	_open.visible = false
@@ -1788,7 +2040,13 @@ func _renew_clones(file: String, only := "") -> void:
 					p.pose = h.poses()[0]
 				wear(h, p.pose, p.mood)
 
+var _friends_were := []
+
 func imported(said: String) -> void:
+	if _friends() != _friends_were:  # shows them
+		_adding = "Characters"
+	elif _adding == "Characters" and _files_only():
+		_adding = "Yours"
 	stage.redraw()
 	_arrange()
 	show_tab("Add")
@@ -1832,7 +2090,7 @@ func _small_pictures(h: Hero, key: String, only_face := false) -> void:
 		mine["face:" + f] = await _shot(v)
 	if not only_face:
 		pics[key] = mine
-	(mine["face:Calm"] as ImageTexture).get_image().save_png(HEROES.path_join(key + ".png"))  # for the page Add, before the file is read
+	(mine["face:Calm"] as ImageTexture).get_image().save_png(_png(key))  # for the page Add, before the file is read
 	OS.low_processor_usage_mode = true
 	v.remove_child(h)
 	v.queue_free()

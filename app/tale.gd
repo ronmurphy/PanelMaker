@@ -348,12 +348,12 @@ func open(n: Dictionary) -> void:
 func _find_players() -> void:
 	var here := {}  # "goblin" -> "Goblin"
 	for k: String in desk._known():
-		here[Nights.plain(desk._body(k))] = desk._base(k)
+		here[Nights.plain(desk._title(k) if Mine.has(k) else desk._body(k))] = desk._base(k)
 	var clones := Paint.kept_clones()
 	for c: String in clones:
 		if desk._any_style(c) != "":
 			here[Nights.plain(clones[c].name)] = c
-	var heroes := here.values().filter(func(k: String) -> bool: return not k in MONSTERS + FOLK + BEASTS and not "~" in k)
+	var heroes := here.values().filter(func(k: String) -> bool: return not k in MONSTERS + FOLK + BEASTS and not "~" in k and not k.begins_with("+"))  # somebody's own model plays only whoever has its name, or whom one picks
 	var spare := heroes.filter(func(k: String) -> bool: return k in Nights.CLASSES) + heroes.filter(func(k: String) -> bool: return not k in Nights.CLASSES)
 	if spare.is_empty():
 		spare = here.values().filter(func(k: String) -> bool: return k in FOLK)
@@ -1149,7 +1149,7 @@ func _set_up(s: Dictionary) -> void:
 
 func _body(key: String) -> Stage.Person:
 	await get_tree().process_frame
-	var h := Hero.load_file(desk._glb(key))
+	var h: Hero = desk._read(key)
 	if h == null:
 		return null
 	h.hero_name = desk._title(key) if "~" in key else h.hero_name

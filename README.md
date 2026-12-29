@@ -12,6 +12,7 @@ A small app for making comic panels and comic pages with little clay-style chara
 - Put objects into the picture: a campfire that glows at night, a chest, a table, a bed, a tent and more. Characters can sit on the chairs and sleep in the beds.
 - Pick a place and a light, set the camera, add speech balloons.
 - Clone a character: new colors, a new name.
+- Bring in your own characters, objects and places: any 3D model saved as a `.glb` file.
 - Put saved panels together on a comic page, with many layouts and frame edges.
 - Make a comic from a game night, one page or many: Panel Maker reads a night saved by the Character Companion app, only when you ask, and picks its best moments, or takes all of them. The people stand in the night's own place, built from its map, walls and doors, or in any other place you pick.
 
@@ -22,6 +23,11 @@ On an Android phone or tablet, open [the newest version](https://github.com/ronm
 The app has no characters inside it. On the first start it shows who there is: tap a face, and they are downloaded and walk in. They come from [the characters release](https://github.com/ronmurphy/PanelMaker/releases/tag/characters), and can also be unzipped by hand and brought in with **Import a folder**. For grown-ups: the zombie has a torn shirt with a few ribs showing.
 
 The app sends nothing about you anywhere. It reads two small lists from this page when it opens or when you come back to it, and downloads what you tap.
+
+## Your own models
+On Add, tap **Your Models**, then **Bring one in**, and pick a `.glb` file. Give it a name and a size, say whether it is a character, an object or a place, and tap **Keep it**. The pencil on its card changes it later. Your models stay on your device; the app sends them nowhere.
+
+**How to make one** saves two files to your Download folder: a text that tells an AI chat how to make a clay model, and a picture of the style. Characters made with that text get twelve poses and all the faces. A model from another program usually stands like a statue. The same two files are here: [the text](app/how/how-to-make-a-model.txt) and [the picture](app/how/style.jpg). Many AI chats have an age limit, so children need a grown-up for this step.
 
 ## Run it
     godot --path app

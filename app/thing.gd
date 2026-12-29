@@ -29,14 +29,31 @@ var lamp: OmniLight3D  ## a campfire's
 var _flat := []  ## [a mesh, the one the map sees instead when it is too high]
 static var _made := {}  ## kind -> [its mesh, what shines or null]
 
+## A model of somebody's own was changed: the next one is made anew (stage.put keeps those of the same kind).
+static func forget(k: String) -> void:
+	_stale[k] = _stale.get(k, 0) + 1
+static var _stale := {}
+var _made_at := 0
+
+func fresh() -> bool:
+	return _made_at == _stale.get(kind, 0)
+
 static func title(k: String) -> String:
-	return k.capitalize()
+	return Mine.title(k) if k.begins_with("+") else k.capitalize()
 
 static func picture(k: String) -> Texture2D:
-	return load("res://sets/things/%s.png" % k)
+	return Mine.picture(k) if k.begins_with("+") else load("res://sets/things/%s.png" % k)
+
+## One of ours, or one of somebody's own that is still kept.
+static func there(k: Variant) -> bool:
+	return k is String and (k in KINDS or Mine.has(k, "thing"))
 
 func _init(k: String) -> void:
 	kind = k
+	_made_at = _stale.get(k, 0)
+	if k.begins_with("+"):  # somebody's own
+		_theirs(k)
+		return
 	if not _made.has(k):
 		var c := Clay.new(3)
 		c.fire = Clay.new(4)
@@ -53,19 +70,32 @@ func _init(k: String) -> void:
 			else:
 				box = m.mesh.get_aabb()
 			node.add_child(m)
-	for m: MeshInstance3D in node.get_children():  # for the map, when this one is too high for it
-		var low := m.duplicate() as MeshInstance3D
-		low.layers = MAP_ONLY
-		low.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		low.visible = false
-		_flat.append([m, low])
-		node.add_child(low)
+	_for_the_map()
 	if k == "campfire":
 		lamp = OmniLight3D.new()
 		lamp.position.y = 0.34
 		lamp.light_color = Color("ff8a38")
 		lamp.omni_range = 2.3
 		node.add_child(lamp)
+
+func _theirs(k: String) -> void:
+	var m := MeshInstance3D.new()
+	m.mesh = Mine.mesh(k)
+	if m.mesh == null:  # its file is gone or broken
+		m.mesh = BoxMesh.new()
+		m.mesh.size = Vector3.ONE * 0.3
+	box = m.mesh.get_aabb()
+	node.add_child(m)
+	_for_the_map()
+
+func _for_the_map() -> void:
+	for m: MeshInstance3D in node.get_children():  # when this one is too high for it
+		var low := m.duplicate() as MeshInstance3D
+		low.layers = MAP_ONLY
+		low.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		low.visible = false
+		_flat.append([m, low])
+		node.add_child(low)
 
 func stand(at: Vector2, turned: float) -> void:
 	spot = at
@@ -77,7 +107,7 @@ func stand(at: Vector2, turned: float) -> void:
 	for f: Array in _flat:  # the map looks at a flat one
 		f[1].visible = high > TALL
 		f[0].layers = 4 if high > TALL else 1
-		f[1].scale.y = maxf(0.05, (0.9 * TALL - up) / size / box.end.y)
+		f[1].scale.y = maxf(0.05, (0.9 * TALL - up) / size / maxf(box.end.y, 0.01))
 
 func state() -> Dictionary:
 	var s := {kind = kind, spot = spot, turn = turn}

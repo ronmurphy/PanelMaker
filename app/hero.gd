@@ -15,6 +15,9 @@ var wide := 0.0  ## so much wider than a hero, to each side (metres): others kee
 var away := {}  ## "Aim" -> the parts that pose leaves out (an arrow, a shut book's pages)
 var _parts := {}  ## those parts: name -> MeshInstance3D
 var height := 1.0
+var guest := false  ## somebody's own model (guest.gd)
+var still := false  ## one that can't take poses: a statue
+var like := {}  ## "eyes_side" -> "open": what a guest shows for a face it doesn't have
 var parts := {}  ## "Hair" -> the colours it is painted with, the main one first (paint.gd)
 var plain := {}  ## a mesh -> how it was made, when it may be painted again
 var hero_name := "Hero"
@@ -271,6 +274,7 @@ func face(kind: String, which: String) -> void:
 		return
 	if which == "glad" and not faces[kind].has(which):
 		which = "up"
+	which = like.get(kind + "_" + which, which)
 	for n: String in faces[kind]:
 		(faces[kind][n] as MeshInstance3D).visible = n == which
 
@@ -287,6 +291,8 @@ func bone_place(bone: String) -> Vector3:
 
 ## The middle of the mouth in the street; it turns and nods with the head.
 func mouth_place() -> Vector3:
+	if not faces.has("mouth"):  # a guest without a face
+		return bone_place("Head") + global_basis * Vector3(0, 0.06, 0.14) * height
 	var m: Dictionary = faces["mouth"]
 	var one: MeshInstance3D = m.get("grin", m.values()[0])
 	var b := skeleton.find_bone("Head")
