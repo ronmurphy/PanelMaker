@@ -1,1 +1,1 @@
-Bring in your own characters, objects and places: Add, Your Models. "How to make one" shows how.
+Your Models: bring in the web page your AI chat made, and Panel Maker takes the model out of it.

@@ -41,11 +41,11 @@ func _ready() -> void:
 	_step(3, "Say what you'd like. Tap one to copy it, then change the words:")
 	for k: String in SAY:
 		_wide(k + ": " + SAY[k].get_slice(": ", 1), copy.bind(SAY[k]))
-	_step(4, "It shows your model. If you don't like something, tell it. Then press Save GLB there.")
-	_step(5, "Come back here and bring it in.")
+	_step(4, "It shows your model. If you don't like something, tell it. When it's right, download the page it made: a file that ends in .html.")
+	_step(5, "Come back here and bring that page in. Panel Maker takes the model out of it.")
 	_wide("Bring one in", func() -> void: leave(); desk.pick_model.call_deferred(), true)
 	var l := Label.new()
-	l.text = "AI chats have an age limit: if you're younger, ask a grown-up to help. Any other .glb model works too, but without our names for its arms and legs it stands like a statue."
+	l.text = "AI chats have an age limit: if you're younger, ask a grown-up to help. Any .glb model works too, but without our names for its arms and legs it stands like a statue."
 	_quiet(l)
 	for b: Button in _list.find_children("*", "Button", true, false):
 		b.mouse_filter = MOUSE_FILTER_PASS

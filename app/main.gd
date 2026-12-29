@@ -601,7 +601,7 @@ func _yours() -> void:
 		return
 	var people := Mine.of("character") + _files_only()
 	if people.is_empty() and Mine.all().is_empty():
-		_note("Your own characters, objects and places. Let an AI chat make one, or use any 3D program, and bring in the .glb file. They stay on this device.")
+		_note("Your own characters, objects and places. Let an AI chat make one, or bring in a .glb file from any 3D program. They stay on this device.")
 	if people:
 		_head("Characters")
 		var full := _is_full()
@@ -1745,9 +1745,9 @@ func pick_hero() -> void:
 		elif _begin():
 			_import.these(Array(paths)))
 
-## Somebody's own model: any .glb there is.
+## Somebody's own model: the page an AI chat made, or any .glb there is.
 func pick_model() -> void:
-	_ask_for("Choose a 3D model", PackedStringArray(["*.glb;3D models"]), DisplayServer.FILE_DIALOG_MODE_OPEN_FILE, func(paths: PackedStringArray) -> void: open_hero(paths[0]))
+	_ask_for("Choose a page or a 3D model", PackedStringArray(["*.glb,*.html,*.htm;Pages and 3D models"]), DisplayServer.FILE_DIALOG_MODE_OPEN_FILE, func(paths: PackedStringArray) -> void: open_hero(paths[0]))
 
 ## The page for a model that comes in, once it can be read.
 func greet(path: String) -> void:
@@ -1757,17 +1757,24 @@ func greet(path: String) -> void:
 	tell("Looking at the model...", 0)
 	for i in 3:
 		await get_tree().process_frame
-	var bytes := FileAccess.get_file_as_bytes(path)  # a copy of ours: on Android the file may be anywhere
+	var page := {}
+	if Page.is_one(path):
+		tell("Making the model...", 0)
+		var maker := Page.new()  # kept here while it works
+		page = await maker.model(path, get_tree())
+		if page.has("say"):
+			DisplayServer.clipboard_set(page.say)
+	var bytes: PackedByteArray = page.bytes if page.has("bytes") else FileAccess.get_file_as_bytes(path) if page.is_empty() else PackedByteArray()  # a copy of ours: on Android the file may be anywhere
 	var f := FileAccess.open(Hello.PART, FileAccess.WRITE)
 	var whole := f != null and not bytes.is_empty() and f.store_buffer(bytes)
 	if f:
 		f.close()
-	var got := Guest.read(Hello.PART) if whole else {wrong = "That file couldn't be opened."}
+	var got := Guest.read(Hello.PART) if whole else {wrong = page.get("wrong", "That file couldn't be opened.")}
 	_busy = false
 	tell("")
 	if got.has("wrong"):
 		DirAccess.remove_absolute(Hello.PART)
-		tell(got.wrong, 7)
+		tell(got.wrong, 9 if page.has("say") else 7)
 		return
 	_open_page(Hello.new(self, got))
 
