@@ -1,1 +1,1 @@
-When it opens, Panel Maker asks first: resume your last panel, or start a new one? And Paste one brings in a model straight from your AI chat, without a file.
+Fixed: after typing a name, the choices could stay tiny, as if the keyboard were still open. Your panel is also kept more safely now.

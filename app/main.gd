@@ -178,12 +178,19 @@ func _process(_d: float) -> void:
 	if _awake and not _busy and making == "Panel" and stage.settled():
 		stage.changed = 0
 		_keep_look()
+		keep()  # with its picture, so that the two always fit, even when the app is stopped the hard way
 	if not DisplayServer.has_feature(DisplayServer.FEATURE_VIRTUAL_KEYBOARD):
 		return
-	var k := DisplayServer.virtual_keyboard_get_height() / get_window().content_scale_factor
+	var k := keyboard(DisplayServer.virtual_keyboard_get_height()) / get_window().content_scale_factor
 	if not is_equal_approx(k, _keys):
 		_keys = k
 		_arrange()
+
+## How much of the screen the keyboard takes. On Android its last height can stay behind when its way down is cut short, until one leaves the app and
+## comes back (Godot.kt, onProgress), and everything stayed squeezed: so it counts only while somebody is in a text.
+func keyboard(high: float) -> float:
+	var f := get_viewport().gui_get_focus_owner()
+	return high if f is LineEdit or f is TextEdit else 0.0
 
 # ---- the page
 
