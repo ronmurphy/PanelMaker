@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Panel Maker: make your own comics!</title>
+<meta name="description" content="A free app for Android phones and tablets for making comics with little clay-style characters.">
+<meta property="og:title" content="Panel Maker: make your own comics!">
+<meta property="og:description" content="A free app for Android phones and tablets for making comics with little clay-style characters.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://ronmurphy.github.io/PanelMaker/">
+<meta property="og:image" content="https://ronmurphy.github.io/PanelMaker/poster.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="icon.png">
+<style>
+  * { box-sizing: border-box }
+  body { margin: 0; min-height: 100vh; min-height: 100dvh; padding: 16px; background: #241a3d; color: #fffcf5;
+    font: 18px/1.5 system-ui, sans-serif; text-align: center;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 20px }
+  h1 { margin: 0; font-size: clamp(24px, 5vw, 36px); line-height: 1.2; text-wrap: balance }
+  /* never taller than the window, so the button below stays in sight */
+  video { display: block; width: min(100%, 1280px, calc((100vh - 190px) * 16 / 9)); min-width: min(100%, 420px);
+    aspect-ratio: 16 / 9; background: #000; border-radius: 12px }
+  a { display: inline-block; padding: 12px 28px; border-radius: 999px; background: #f2b544; color: #1b1430;
+    font-weight: 700; text-decoration: none }
+  a:focus-visible, video:focus-visible { outline: 3px solid #fffcf5; outline-offset: 3px }
+</style>
+</head>
+<body>
+<h1>Panel Maker: make your own comics!</h1>
+<video controls playsinline preload="none" poster="poster.jpg" src="panel-maker-intro.mp4"
+  aria-label="The Panel Maker intro video, a minute and a half, with music">
+  <a href="panel-maker-intro.mp4">Download the video</a>
+</video>
+<a href="https://github.com/ronmurphy/PanelMaker#get-it">Get Panel Maker</a>
+</body>
+</html>
