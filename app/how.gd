@@ -49,7 +49,7 @@ func _ready() -> void:
 	_quiet(or_else)
 	_wide("Bring one in", func() -> void: leave(); desk.pick_model.call_deferred())
 	var l := Label.new()
-	l.text = "AI chats have an age limit: if you're younger, ask a grown-up to help. Any .glb model works too, but without our names for its arms and legs it stands like a statue."
+	l.text = "AI chats have an age limit: if you're younger, ask a grown-up to help. Any .glb model works too, also in a zip. With a skeleton like Mixamo's it takes our poses; without one it stands like a statue."
 	_quiet(l)
 	for b: Button in _list.find_children("*", "Button", true, false):
 		b.mouse_filter = MOUSE_FILTER_PASS

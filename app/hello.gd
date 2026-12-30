@@ -5,7 +5,7 @@ extends Control
 
 const PART := "user://hello.glb"
 const NOTES := {
-	statue = "It stands like a statue: the parts of this model have no names our poses know. \"How to make one\" makes models that can move.",
+	statue = "It stands like a statue: our poses need named parts, or a skeleton like Mixamo's. \"How to make one\" makes models that can move.",
 	four = "On four legs it stands still for now: our poses are for two legs."}
 
 var desk: Control  ## main.gd
@@ -29,11 +29,15 @@ var _chair: Node3D
 var _turn := 14.0
 var _box := AABB()  ## of what is shown, at size 1
 var working := false
+var pack: Pack  ## one of several from a zip
+var _rest: Button  ## keeps all of those
+var _onward := false  ## the next one comes after this
 
-func _init(desk_: Control, got_: Dictionary, key_ := "") -> void:
+func _init(desk_: Control, got_: Dictionary, key_ := "", pack_: Pack = null) -> void:
 	desk = desk_
 	got = got_
 	key = key_
+	pack = pack_
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(PRESET_FULL_RECT)
@@ -44,7 +48,9 @@ func _ready() -> void:
 	_title.text = "Say hello!" if key == "" else "Change"
 	_title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_title.add_theme_font_size_override("font_size", 22)
-	_back = desk._button("Cancel", leave)
+	_back = desk._button("Skip" if pack else "Cancel", skip if pack else leave)
+	if pack:
+		_title.text += "  %d of %d" % [pack.nr, pack.many]
 	_view.own_world_3d = true
 	_view.msaa_3d = Viewport.MSAA_4X
 	_view.render_target_update_mode = SubViewport.UPDATE_ALWAYS
@@ -107,6 +113,9 @@ func _ready() -> void:
 	_list.add_child(_tell)
 	_keep = desk._button("Keep it", keep, true)
 	add_child(_keep)  # always in sight, under the list
+	if pack and not pack.files.is_empty():
+		_rest = desk._button("Keep all %d" % (pack.files.size() + 1), keep.bind(true))
+		add_child(_rest)
 	if key:
 		var b: Button = desk._button("Delete this model", drop)
 		b.name = "Drop"
@@ -150,6 +159,14 @@ func _unhandled_key_input(e: InputEvent) -> void:
 func leave() -> void:
 	if not is_queued_for_deletion() and not working:
 		queue_free()
+		if pack and not _onward:  # enough of them
+			desk.models_over.call_deferred()
+
+func skip() -> void:
+	if not is_queued_for_deletion() and not working:
+		_onward = true
+		leave()
+		desk.next_model.call_deferred()
 
 func _exit_tree() -> void:
 	if key == "" and FileAccess.file_exists(PART):
@@ -181,6 +198,10 @@ func place() -> void:  # as Clone
 		_scroll.size = Vector2(r.size.x - w - 16, r.end.y - y - 66)
 	_keep.position = Vector2(_scroll.position.x, r.end.y - 60)
 	_keep.size = Vector2(_scroll.size.x, 52)
+	if _rest:
+		_keep.size.x = _scroll.size.x * 0.5 - 4
+		_rest.position = _keep.position + Vector2(_keep.size.x + 8, 0)
+		_rest.size = _keep.size
 	_view.size = Vector2i(_frame.size * get_window().content_scale_factor).max(Vector2i(16, 16))
 	_look()
 
@@ -243,8 +264,9 @@ func _spin(e: InputEvent) -> void:
 		_turn = wrapf(_turn - e.relative.x * 0.6, -180, 180)
 		_look()
 
-func keep() -> void:
-	if working:
+## all: and the rest of the zip after it, with the names and kinds they come with.
+func keep(all := false) -> void:
+	if working or is_queued_for_deletion():
 		return
 	working = true
 	var n := _name.text.strip_edges()
@@ -257,13 +279,22 @@ func keep() -> void:
 		k = Mine.keep(PART, n, kind, grown())
 		if k == "":
 			working = false
-			desk.tell("It couldn't be kept. Is there room left on this device?", 6)
+			var why := "It couldn't be kept. Is there room left on this device?"
+			desk.tell(why, 6)
+			if all and pack:
+				_onward = true
+				leave()
+				desk.models_over.call_deferred(why)
 			return
 	if kind != "character":  # a character's comes with the poses
 		await _picture(k)
 	working = false
+	_onward = true
 	leave()
-	desk.welcomed.call_deferred(k, key == "")
+	if pack:
+		desk.welcomed_one.call_deferred(k, all)
+	else:
+		desk.welcomed.call_deferred(k, key == "")
 
 func drop() -> void:
 	if working:

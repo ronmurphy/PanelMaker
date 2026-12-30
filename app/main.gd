@@ -690,7 +690,7 @@ func _yours() -> void:
 		return
 	var people := Mine.of("character") + _files_only()
 	if people.is_empty() and Mine.all().is_empty():
-		_note("Your own characters, objects and places. Let an AI chat make one, or bring in a .glb file from any 3D program. They stay on this device.")
+		_note("Your own characters, objects and places. Let an AI chat make one, or bring in a .glb file from any 3D program, or a zip of them. They stay on this device.")
 	if people:
 		_head("Characters")
 		var full := _is_full()
@@ -1882,9 +1882,9 @@ func pick_hero() -> void:
 		elif _begin():
 			_import.these(Array(paths)))
 
-## Somebody's own model: the page an AI chat made, or any .glb there is.
+## Somebody's own model: the page an AI chat made, or any .glb there is, in a zip too.
 func pick_model() -> void:
-	_ask_for("Choose a page or a 3D model", PackedStringArray(["*.glb,*.html,*.htm;Pages and 3D models"]), DisplayServer.FILE_DIALOG_MODE_OPEN_FILE, func(paths: PackedStringArray) -> void: open_hero(paths[0]))
+	_ask_for("Choose a page or a 3D model", PackedStringArray(["*.glb,*.zip,*.html,*.htm;Pages and 3D models"]), DisplayServer.FILE_DIALOG_MODE_OPEN_FILE, func(paths: PackedStringArray) -> void: open_hero(paths[0]))
 
 ## The page an AI chat made, copied there: no file at all.
 func paste() -> void:
@@ -1910,6 +1910,19 @@ func greet(path: String) -> void:
 	tell("Looking at the model...", 0)
 	for i in 3:
 		await get_tree().process_frame
+	if Pack.is_one(path):
+		_pack = Pack.new()
+		var wrong := _pack.take(path)
+		_busy = false
+		tell(wrong, 7)
+		if wrong:
+			_pack = null
+		else:
+			_brought = []
+			_ours = []
+			_wrong = []
+			await next_model()
+		return
 	var page := {}
 	if Page.is_one(path):
 		tell("Making the model...", 0)
@@ -1929,7 +1942,89 @@ func greet(path: String) -> void:
 		DirAccess.remove_absolute(Hello.PART)
 		tell(got.wrong, 9 if page.has("say") else 7)
 		return
+	if got.name == "":
+		got.name = Pack.named(path)
 	_open_page(Hello.new(self, got))
+
+# Several models in one zip come one after another; what is kept waits on the shelf instead of crowding the scene.
+var _pack: Pack
+var _brought := []  ## the names of those that are kept
+var _ours := []  ## Panel Friends that were in it
+var _wrong := []  ## what was the matter with the others
+
+## The next one of the zip. all: they are kept as they come, nobody is asked.
+func next_model(all := false) -> void:
+	while _pack and not _pack.files.is_empty():
+		_busy = true
+		tell("Bringing in %d of %d..." % [_pack.nr + 1, _pack.many] if all else "Looking at the model...", 0)
+		for i in 3:
+			await get_tree().process_frame
+		var n: Variant = _pack.next(Hello.PART)
+		if n != null and not Import._who(Hello.PART).is_empty():  # one of ours, from our own page
+			if not _is_older(Hello.PART) and await take_in(Hello.PART):
+				var who: String = Import._who(Hello.PART).name
+				if not who in _ours:
+					_ours.append(who)
+			_busy = false
+			continue
+		var got := Guest.read(Hello.PART) if n != null else {wrong = "That zip is broken."}
+		_busy = false
+		if got.has("wrong"):
+			_wrong.append(got.wrong)
+			continue
+		if got.name == "":
+			got.name = n
+		if not all:
+			tell("")
+		if _pack.many == 1:  # like any other file
+			_pack.done()
+			_pack = null
+		var page := Hello.new(self, got, "", _pack)
+		_open_page(page)
+		if all:
+			page.keep(true)
+		return
+	models_over()
+
+## One of several is kept: its small pictures, then the next.
+func welcomed_one(key: String, all := false) -> void:
+	_brought.append(Mine.title(key))
+	pics.erase(key)
+	if Mine.has(key, "character"):
+		await _pictures_of(key)
+	await next_model(all)
+
+## The last one of a zip, or enough of it.
+func models_over(why := "") -> void:
+	if _pack == null:
+		return
+	_pack.done()
+	_pack = null
+	if FileAccess.file_exists(Hello.PART):
+		DirAccess.remove_absolute(Hello.PART)
+	var many := _brought.size()
+	if why == "" and many:
+		why = "%s is with Your Models now. Tap to bring it in." % _brought[0] if many == 1 else "%d models are with Your Models now. Tap one to bring it in." % many
+		if _wrong:
+			why += " %d couldn't be read." % _wrong.size()
+	elif why == "" and _ours:
+		why = "%s: ready. Tap to bring them in." % ", ".join(_ours)
+	elif why == "" and _wrong:
+		why = _wrong[0]
+	tell(why, 6)
+	_adding = "Characters" if _ours and many == 0 else "Yours"
+	stage.redraw()
+	_arrange()
+	show_tab.call_deferred("Add")
+
+func _pictures_of(key: String) -> void:
+	_busy = true
+	var h := _read(key)
+	if h:
+		h.soften()
+		await _small_pictures(h, key)
+		h.free()
+	_busy = false
 
 func change_model(key: String) -> void:
 	if _busy or is_instance_valid(_clone):
@@ -1965,13 +2060,7 @@ func welcomed(key: String, new: bool) -> void:
 			await add(key)
 			return
 		elif kind == "character":
-			_busy = true
-			var h := _read(key)
-			if h:
-				h.soften()
-				await _small_pictures(h, key)
-				h.free()
-			_busy = false
+			await _pictures_of(key)
 		tell("%s is with Your Models." % Mine.title(key) if kind != "place" else "Welcome to %s!" % Mine.title(key), 5)
 	elif kind == "character":
 		_busy = true
