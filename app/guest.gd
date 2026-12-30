@@ -402,7 +402,7 @@ static func _surface(a: Array, mat_: Material, at: Transform3D, soft := false) -
 	var picture := mat.albedo_texture if mat else null
 	var bumps := mat.normal_texture if mat and mat.normal_enabled else null
 	var glass := mat != null and mat.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA and (paint.a < 0.98 or picture != null)
-	var lit := mat != null and (mat.shading_mode == BaseMaterial3D.SHADING_MODE_UNSHADED or (mat.emission_enabled and mat.emission.get_luminance() * mat.emission_energy_multiplier > 0.25))
+	var lit := mat != null and (mat.shading_mode == BaseMaterial3D.SHADING_MODE_UNSHADED or (mat.emission_enabled and mat.emission.get_luminance() * mat.emission_energy_multiplier > 0.2))  # what glows in a model of our prompt has 0.25
 	if lit and mat.emission_enabled and picture == null and mat.emission_texture == null and paint.get_luminance() < mat.emission.get_luminance():
 		paint = mat.emission
 	var c := PackedColorArray()

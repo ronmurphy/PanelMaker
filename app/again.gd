@@ -110,16 +110,52 @@ func _ask_where() -> void:
 	about.name = "About"
 	list.add_child(about)
 	list.add_child(_line_of("Where is it? Tap a place to start."))
-	_grids = []
-	_places(list, Stage.PLACES.keys())
-	if Mine.of("place"):
-		list.add_child(_line_of("Your Models"))
-		_places(list, Mine.of("place"))
+	var where := VBoxContainer.new()
+	where.name = "Where"
+	where.add_theme_constant_override("separation", 10)
+	list.add_child(where)
 	add_child(_page)
 	_set_wide(_wide)
-	for b: Button in list.find_children("*", "Button", true, false):
+	_fill()
+
+## The places: those that are here, and in gray those of the app's page. A tap on one of these gets it, and the panel starts there.
+func _fill() -> void:
+	var where := _page.get_node("Scroll/List/Where") as VBoxContainer
+	for c in where.get_children():
+		where.remove_child(c)
+		c.queue_free()
+	_grids = []
+	_places(where, Stage.PLACES.keys() + Mine.ours("place"))
+	if Mine.of("place"):
+		where.add_child(_line_of("Your Models"))
+		_places(where, Mine.of("place"))
+	if not desk.web.waiting("place").is_empty():
+		where.add_child(_line_of("More to get"))
+		var g: GridContainer = desk.far_cards("place", _fetch)
+		g.add_theme_constant_override("h_separation", 8)
+		g.add_theme_constant_override("v_separation", 8)
+		where.add_child(g)
+		_grids.append(g)
+	for b: Button in _page.get_node("Scroll/List").find_children("*", "Button", true, false):
 		b.mouse_filter = MOUSE_FILTER_PASS  # a thumb that starts on a button can still scroll
 	_place_page()
+
+func _fetch(who: String) -> void:
+	desk.web.starts_in = who  # the last one tapped
+	if not desk.web.over.is_connected(_came):
+		desk.web.over.connect(_came)
+	desk.web.want(who, false)
+
+func _came(who: String, wrong: String) -> void:
+	if wrong != "":
+		desk.web.starts_in = ""
+	elif who == desk.web.starts_in and _page:
+		_answer({street = Mine.key_of_ours(who), gate = _wide})
+
+## Another list, or a place arrived.
+func far_changed() -> void:
+	if _page:
+		_fill()
 
 func _line_of(t: String) -> Label:
 	var l := Label.new()
@@ -181,5 +217,6 @@ func leave() -> void:
 	if _page:
 		_page.queue_free()
 		_page = null
+		desk.web.starts_in = ""
 	elif OS.has_feature("android"):
 		get_tree().quit()

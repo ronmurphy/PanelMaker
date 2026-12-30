@@ -9,7 +9,8 @@ const LOW := ["campfire", "bedroll"]  ## nobody is hidden by them
 const ROUND := ["campfire", "barrel", "tree"]
 const SMALL := ["chest", "barrel", "crate"]  ## may stand on a TOP
 const TOPS := {table = 0.4463, crate = 0.42}  ## how high what stands on them is
-const SEATS := {chair = 0.303}  ## where one sits in the pose Chair, made for exactly this height (workshop/src/poses.py)
+const SEATS := {"chair": 0.303, "+=Throne": 0.395}  ## where one sits in the pose Chair, made for exactly the chair's height (workshop/src/poses.py)
+const DEEP := {"chair": 0.166, "+=Throne": 0.27}  ## and how far it is to a seat's front edge
 const BEDS := {bed = 0.232, bedroll = 0.072}  ## where one lies in the pose Sleep: a little sunk in
 const OPEN := ["bedroll", "tent"]  ## people may stand on or in them
 const TRUNK := 0.16  ## of a tree only the trunk is in the way
@@ -25,6 +26,7 @@ var box := AABB()  ## what it fills, before it is turned
 var size := 1.0  ## one of SIZES
 var under: Thing  ## what it stands on, null for the floor (Stage.settle)
 var up := 0.0  ## how high that is
+var own := []  ## [how high, how deep]: a seat that is part of the place itself (the throne of the Throne Room): nothing of it is seen or moved
 var lamp: OmniLight3D  ## a campfire's
 var _flat := []  ## [a mesh, the one the map sees instead when it is too high]
 static var _made := {}  ## kind -> [its mesh, what shines or null]
@@ -44,12 +46,30 @@ static func title(k: String) -> String:
 static func picture(k: String) -> Texture2D:
 	return Mine.picture(k) if k.begins_with("+") else load("res://sets/things/%s.png" % k)
 
+## A seat of the place: [across, towards the camera, how high one sits, how far it is to its front edge, its turn].
+static func seat(s: Array) -> Thing:
+	var t := Thing.new("")
+	t.own = [float(s[2]), float(s[3])]
+	t.box = AABB(Vector3(-0.35, 0, -0.35), Vector3(0.7, 0.6, 0.7))
+	t.spot = Vector2(s[0], s[1])
+	t.turn = s[4]
+	return t
+
+## How high one sits on it in the pose Chair, and how far it is from its middle to the front edge.
+func high() -> float:
+	return own[0] if own else SEATS.get(kind, 0.0) * size
+
+func deep() -> float:
+	return own[1] if own else DEEP.get(kind, 0.0) * size
+
 ## One of ours, or one of somebody's own that is still kept.
 static func there(k: Variant) -> bool:
 	return k is String and (k in KINDS or Mine.has(k, "thing"))
 
 func _init(k: String) -> void:
 	kind = k
+	if k == "":
+		return
 	_made_at = _stale.get(k, 0)
 	if k.begins_with("+"):  # somebody's own
 		_theirs(k)

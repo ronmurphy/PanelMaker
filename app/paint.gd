@@ -191,10 +191,52 @@ static func one(c: Color, p: Array) -> Color:
 			d = e; best = i
 	return c if best < 0 or p[0][best] == p[1][best] else rgb(p[1][best] + (l - p[0][best]))
 
+## A model of our prompt has its colours on its points, darker in the creases: each part's hue at whatever brightness. What is alike is told apart by where it is:
+## the eyes have only Eyes and "_eyes", the brows Hair, the mouth stays; what shines is Glow; Hair is on the head only, and gold there only when it isn't hair;
+## what a hand holds has no hair or skin, and "_held" is of it alone.
+static func _guest(a: Array, mesh: String, lit: bool, h: Hero, to: Dictionary) -> Array:
+	var of := func(which: Callable) -> Array:
+		var some := {}
+		for n: String in h.parts:
+			if which.call(n):
+				some[n] = h.parts[n]
+		return pairs(some, to)
+	var head: Array
+	var rest: Array
+	var kind := mesh.get_slice("_", 0)
+	if kind == "mouth":
+		return a
+	elif kind == "eyes":
+		rest = of.call(func(n: String) -> bool: return n in ["Eyes", "_eyes"])
+	elif kind == "brow":
+		rest = of.call(func(n: String) -> bool: return n == "Hair")
+	elif lit:
+		rest = of.call(func(n: String) -> bool: return n == "Glow")
+	else:
+		var body := func(n: String) -> bool: return not n in ["Eyes", "_eyes", "Glow", "Hair"] and (n != "_held" or mesh.ends_with("Held")) and (n != "Skin" or not mesh.ends_with("Held"))
+		rest = of.call(body)
+		if not mesh.ends_with("Held"):
+			head = of.call(func(n: String) -> bool: return n == "Hair" or body.call(n) and not (n == "Gold" and _alike(h.parts)))
+	var c: PackedColorArray = a[Mesh.ARRAY_COLOR]
+	var bones: PackedInt32Array = a[Mesh.ARRAY_BONES] if a[Mesh.ARRAY_BONES] != null else PackedInt32Array()
+	var top := h.skeleton.find_bone("Head")
+	var seen := [{}, {}]
+	for k in c.size():
+		var up := 1 if head and not bones.is_empty() and bones[k * 4] == top else 0
+		if not seen[up].has(c[k]):
+			seen[up][c[k]] = shaded(c[k], head if up else rest)
+		c[k] = seen[up][c[k]]
+	a[Mesh.ARRAY_COLOR] = c
+	return a
+
+## Hair as yellow as the gold.
+static func _alike(parts: Dictionary) -> bool:
+	return parts.has("Hair") and parts.has("Gold") and absf(Color(parts.Hair[0]).h - Color(parts.Gold[0]).h) < 0.06 and Color(parts.Hair[0]).s > 0.3
+
 ## Paints the hero in the colours `to` (part -> Color); {} is as made. `side`: how fine the picture is, 0 for as fine as it was.
 ## With `again` the hero remembers how it was made, so it can be painted another time.
 static func wear(h: Hero, to: Dictionary, by: Node, side := 0, again := false) -> void:
-	var p := pairs(h.parts, to)
+	var p := pairs(h.parts, to) if not h.guest else []
 	var plain: Dictionary = h.plain
 	var done := {}
 	for m: MeshInstance3D in h.skeleton.find_children("*", "MeshInstance3D", true, false):
@@ -211,7 +253,9 @@ static func wear(h: Hero, to: Dictionary, by: Node, side := 0, again := false) -
 		for i in old.get_surface_count():
 			var mat: BaseMaterial3D = old.surface_get_material(i)
 			var a := []
-			if mat.albedo_texture:
+			if h.guest:
+				a = _guest(old.surface_get_arrays(i), String(m.name), mat.shading_mode == BaseMaterial3D.SHADING_MODE_UNSHADED, h, to)
+			elif mat.albedo_texture:
 				if not done.has(mat):
 					var n: BaseMaterial3D = mat.duplicate()
 					n.albedo_texture = await paint(mat.albedo_texture, p, by, side)

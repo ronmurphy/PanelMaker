@@ -65,6 +65,10 @@ func thing(i: int) -> Thing:
 func spot_of(i: int) -> Vector2:
 	return thing(i).spot if thing(i) else stage.people[i].spot
 
+## Where it is drawn: somebody on a throne at the far end of the place is behind what the map shows, and stays at its edge.
+func at(i: int) -> Vector2:
+	return to_map(spot_of(i)) if thing(i) else to_map(spot_of(i)).clamp(Vector2.ONE * (face + 4), size - Vector2.ONE * (face + 4)) if stage.people[i].on and stage.people[i].on.own else to_map(spot_of(i))
+
 func turn_of(i: int) -> float:
 	return thing(i).turn if thing(i) else stage.people[i].turn
 
@@ -81,7 +85,7 @@ func _tip(i: int) -> float:
 	return far
 
 func arrow(i: int) -> Vector2:
-	return to_map(spot_of(i)) + ahead(turn_of(i)) * (_tip(i) - 8)
+	return at(i) + ahead(turn_of(i)) * (_tip(i) - 8)
 
 func _point(m: Vector2, d: Vector2, far: float, tint: Color, k := 1.0) -> void:
 	draw_colored_polygon(PackedVector2Array([m + d * far, m + d * (far - 16) + d.orthogonal() * 12, m + d * (far - 16) - d.orthogonal() * 12]) if k == 1.0
@@ -107,7 +111,7 @@ func _draw() -> void:
 		if i >= stage.people.size() or (k == stage.chosen and stage.people.size() > 1 and k < stage.people.size()):
 			continue
 		var on := i == stage.chosen and stage.held < 0
-		var m := to_map(stage.people[i].spot)
+		var m := at(i)
 		var d := ahead(stage.people[i].turn)
 		var tint := gold if on else Color("f6f0e6")
 		draw_circle(m, face + 5, Color(0, 0, 0, 0.35), true, -1, true)
@@ -158,10 +162,10 @@ func _take(p: Vector2) -> void:
 	_moved = false
 	var best := INF
 	var who := -1
-	var bare := stage.people.all(func(o: Stage.Person) -> bool: return to_map(o.spot).distance_to(p) > face)  # no face is under the finger
+	var bare := stage.people.all(func(o: Stage.Person) -> bool: return at(stage.people.find(o)).distance_to(p) > face)  # no face is under the finger
 	for i in stage.people.size() + stage.things.size():
 		var mine := i == now()
-		var mid := to_map(spot_of(i)).distance_to(p)
+		var mid := at(i).distance_to(p)
 		var body := mid
 		if thing(i):  # a face lies on top of it, but just beside the face it is the object
 			var out := thing(i).away(to_spot(p)) * size.x / wide
@@ -183,7 +187,7 @@ func _take(p: Vector2) -> void:
 				_drag = "turn"
 	if who < 0:
 		return
-	var m := to_map(spot_of(who))
+	var m := at(who)
 	_from = p - m if _drag == "turn" else m - p
 	_turn = turn_of(who)
 	_choose(who)
@@ -200,7 +204,7 @@ func _choose(i: int) -> void:
 func _let_go(p: Vector2) -> void:
 	if _drag == "turn" and not _moved:
 		for i in stage.people.size():
-			if i != now() and to_map(stage.people[i].spot).distance_to(p) < face:
+			if i != now() and at(i).distance_to(p) < face:
 				_choose(i)
 				_drag = ""
 				return
@@ -213,7 +217,7 @@ func _let_go(p: Vector2) -> void:
 func _pull(p: Vector2) -> void:
 	if _drag == "":
 		return
-	if not _moved and p.distance_to(to_map(spot_of(now())) + (_from if _drag == "turn" else -_from)) < 3:
+	if not _moved and p.distance_to(at(now()) + (_from if _drag == "turn" else -_from)) < 3:
 		return  # a tap that trembles
 	if not _moved:
 		grabbed.emit()
@@ -224,7 +228,7 @@ func _pull(p: Vector2) -> void:
 	if _drag == "walk":
 		spot = to_spot(p + _from)
 	else:
-		var d := p - to_map(spot)
+		var d := p - at(i)
 		if d.length() > 8:  # as far round as the finger went, wherever it began
 			turn = wrapf(_turn + rad_to_deg(d.angle_to(_from)), -180, 180)
 	if thing(i):

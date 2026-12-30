@@ -75,8 +75,8 @@ func _ready() -> void:
 	if key == "":
 		_line("Who?")
 		_strip(_who)
-		for k: String in desk._files():
-			_card(_who, desk._title(k), desk._face_of(k), desk._body(k) == body, pick.bind(desk._body(k)))
+		for k: String in desk._clonable():
+			_card(_who, desk._title(k), desk._face_of(k), desk._body(k) == body, pick.bind(desk._body(k))).set_meta("who", desk._body(k))
 	_line("Colors")
 	_strip(_ready_made)
 	_line("Change a part, if you like")
@@ -230,10 +230,10 @@ func pick(who: String) -> void:
 	for i in 3:
 		await get_tree().process_frame
 	var file: String = desk._any_style(body, 2)
-	var h := Hero.load_file(desk._glb(file)) if file != "" else null
+	var h := desk._read(file) as Hero if file != "" else null
 	if h == null or Paint.names(h.parts).is_empty():
 		if h: h.free()
-		_said.text = "%s's file is from before clones. Bring in the newer one: Add, then Import a folder." % body
+		_said.text = "%s's file is from before clones. Bring in the newer one: Add, then Import a folder." % desk._title(body)
 		working = false
 		_fill()
 		return
@@ -304,11 +304,11 @@ func surprise() -> void:
 
 func _suggest() -> void:
 	if not _named:
-		_name.text = ("%s %s" % [_palette, body]) if _palette not in ["", "As made"] else "%s 2" % body
+		_name.text = ("%s %s" % [_palette, desk._title(body)]) if _palette not in ["", "As made"] else "%s 2" % desk._title(body)
 
 func _mark(row: Control, t: String) -> void:
 	for b: Button in row.get_children():
-		b.set_pressed_no_signal(b.text == t)
+		b.set_pressed_no_signal(b.get_meta("who", b.text) == t)
 
 func _empty(c: Control) -> void:
 	for n in c.get_children():
@@ -407,7 +407,7 @@ func save() -> void:
 		return
 	var n := _name.text.strip_edges()
 	if n == "":
-		n = "%s 2" % body
+		n = "%s 2" % desk._title(body)
 	var k := Paint.keep_clone(body, key, n, colors)
 	if k == "":
 		desk.tell("It couldn't be saved. Is the phone full?", 6)
@@ -423,7 +423,7 @@ func save() -> void:
 func _portrait(k: String) -> void:
 	var file: String = desk._file(k, desk._style_of(desk._any_style(body, 2)))
 	for s: int in desk.STYLES:  # other colours: the pictures in the other styles are old now
-		DirAccess.remove_absolute(desk.HEROES.path_join(desk._file(k, s) + ".png"))
+		DirAccess.remove_absolute(desk._png(desk._file(k, s)))
 	_view.remove_child(hero)
 	await desk._small_pictures(hero, file, true)
 	hero.free()
@@ -437,6 +437,6 @@ func drop() -> void:
 		return
 	Paint.drop_clone(key)
 	for s: int in desk.STYLES:
-		DirAccess.remove_absolute(desk.HEROES.path_join(desk._file(key, s) + ".png"))
+		DirAccess.remove_absolute(desk._png(desk._file(key, s)))
 	queue_free()
 	desk.cloned.call_deferred(key, true)

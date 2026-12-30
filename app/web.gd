@@ -1,7 +1,7 @@
 class_name Web
 extends Node
-## Characters from the app's page on GitHub, tapped on the page Add, and the news that there is a newer Panel Maker (update.gd asks).
-## The app sends nothing: it only reads two small lists when it opens (the one with the newest version also when somebody comes back), and gets what somebody taps.
+## Characters, objects and places from the app's page on GitHub, tapped on the pages Add and Place, and the news that there is a newer Panel Maker (update.gd asks).
+## The app sends nothing: it only reads three small lists when it opens (the one with the newest version also when somebody comes back), and gets what somebody taps.
 ## After "--": "web=off" stays off the internet, "web=http://127.0.0.1:8000/" reads from there (test/web.sh).
 
 signal moved  ## more of somebody is here
@@ -12,6 +12,7 @@ const FRIENDS := ["Goblin", "Skeleton", "Calico", "Bandit", "Ginger", "Se'rah", 
 	"Red Dragon Wyrmling", "Fighter", "Cleric", "Rogue", "Wizard", "Barbarian", "Paladin", "Ranger", "Bard", "Druid", "Monk", "Sorcerer", "Warlock", "Tinkerer", "Dragonborn"]
 const FROM := "https://github.com/ronmurphy/PanelMaker/releases/"
 const LIST := "user://web.json"  ## the list as it was last, for when there is no internet
+const MORE := "user://more.json"  ## and the second one: objects, places, and characters that are models like people's own (mine.gd). Apps before 0.2.29 don't know it
 const GOT := "user://got.dat"  ## name -> which zip they came from, to see that there is a newer one
 const PART := "user://web.part"
 const ONE := "user://web.glb"
@@ -25,11 +26,13 @@ var on := true
 var trying := false  ## a made-up address: a test, also on a PC
 var looking := false
 var people: Array = []  ## [{name, type, zip, size, sha256, files, face}]
+var extras: Array = []  ## [{name, kind, zip, size, sha256, face, light}]: kind is character, thing or place, light a place's own
 var faces := {}  ## name -> [the picture, the same in gray]
 var now := ""  ## who is on the way
 var part := 0.0  ## how much of them is here
 var knocking := false  ## somebody is here and waits for the page to finish its picture
 var queue: Array[String] = []
+var starts_in := ""  ## a place somebody waits for, to start a new panel in
 var _coming := []  ## they were tapped: they walk in
 var _got := {}
 var _running := false
@@ -52,6 +55,8 @@ func _init(desk_: Control) -> void:
 	_got = d if d is Dictionary else {}
 	if FileAccess.file_exists(LIST):
 		_read(FileAccess.get_file_as_string(LIST))
+	if FileAccess.file_exists(MORE):
+		_read_more(FileAccess.get_file_as_string(MORE))
 
 ## There are characters to show.
 func here() -> bool:
@@ -68,14 +73,21 @@ func look() -> void:
 		if t == "" and Time.get_ticks_msec() - since < 15000:
 			await get_tree().create_timer(wait).timeout
 			t = await text(from + "download/characters/characters.json")
+	var more := await text(from + "download/more/more.json") if t != "" else ""
 	looking = false
-	var was := people.map(func(p: Dictionary) -> String: return p.sha256)
+	var sums := func() -> Array: return (people + extras).map(func(p: Dictionary) -> String: return p.sha256)
+	var was: Array = sums.call()
 	if t != "" and _read(t):
-		var f := FileAccess.open(LIST, FileAccess.WRITE)
-		if f:
-			f.store_string(t)
-	if was.is_empty() or was != people.map(func(p: Dictionary) -> String: return p.sha256):
+		_keep(LIST, t)
+	if more != "" and _read_more(more):
+		_keep(MORE, more)
+	if was.is_empty() or was != sums.call():
 		desk.far_changed()
+
+static func _keep(to: String, t: String) -> void:
+	var f := FileAccess.open(to, FileAccess.WRITE)
+	if f:
+		f.store_string(t)
 
 func _read(t: String) -> bool:
 	var j := JSON.new()
@@ -85,27 +97,56 @@ func _read(t: String) -> bool:
 	for p: Variant in j.data.characters:
 		if not (p is Dictionary and p.has_all(["name", "zip", "size", "sha256", "files", "face"])):
 			continue
-		var i := Image.new()
-		if i.load_webp_from_buffer(Marshalls.base64_to_raw(p.face)) != OK:
-			continue
-		var gray := i.duplicate() as Image
-		gray.convert(Image.FORMAT_L8)
-		gray.convert(Image.FORMAT_RGBA8)
-		gray.adjust_bcs(0.72, 0.8, 1.0)
-		faces[p.name] = [ImageTexture.create_from_image(i), ImageTexture.create_from_image(gray)]
-		all.append(p)
+		if _face(p):
+			all.append(p)
 	people = all
 	return true
 
-## Who can be got: not here yet, or here from an older zip.
-func waiting() -> Array:
-	return people.filter(func(p: Dictionary) -> bool: return not _here(p.name) or newer(p))
+func _read_more(t: String) -> bool:
+	var j := JSON.new()
+	if j.parse(t) != OK or not j.data is Dictionary or int(j.data.get("version", 0)) != 1 or not j.data.get("more") is Array:
+		return false
+	extras = j.data.more.filter(func(p: Variant) -> bool:
+		return p is Dictionary and p.has_all(["name", "kind", "zip", "size", "sha256", "face"]) and Mine.KINDS.has(p.kind) and _face(p))
+	return true
+
+## The picture of a card, and the same in gray.
+func _face(p: Dictionary) -> bool:
+	var i := Image.new()
+	if i.load_webp_from_buffer(Marshalls.base64_to_raw(p.face)) != OK:
+		return false
+	var gray := i.duplicate() as Image
+	gray.convert(Image.FORMAT_L8)
+	gray.convert(Image.FORMAT_RGBA8)
+	gray.adjust_bcs(0.72, 0.8, 1.0)
+	faces[p.name] = [ImageTexture.create_from_image(i), ImageTexture.create_from_image(gray)]
+	return true
+
+## Who can be got: not here yet, or here from an older zip. Or which places, or objects.
+func waiting(kind := "character") -> Array:
+	return ((people if kind == "character" else []) + extras.filter(func(p: Dictionary) -> bool: return p.kind == kind)).filter(func(p: Dictionary) -> bool: return not _here(p.name) or newer(p))
+
+## What of the page is here now.
+func got(kind: String) -> Array:
+	return ((people if kind == "character" else []) + extras.filter(func(p: Dictionary) -> bool: return p.kind == kind)).filter(func(p: Dictionary) -> bool: return _here(p.name))
+
+func forget(who: String) -> void:
+	_got.erase(who)
+	_note()
+
+func _note() -> void:
+	var g := FileAccess.open(GOT, FileAccess.WRITE)
+	if g:
+		g.store_var(_got)
+
+func _one(who: String) -> Dictionary:
+	return (people + extras).filter(func(p: Dictionary) -> bool: return p.name == who)[0]
 
 func newer(p: Dictionary) -> bool:
 	return _here(p.name) and _got.has(p.name) and _got[p.name] != p.sha256
 
 func _here(who: String) -> bool:
-	return desk._any_style(desk._key(who, 2)) != ""
+	return desk._any_style(desk._key(who, 2)) != "" or Mine.has(Mine.key_of_ours(who))
 
 static func mb(bytes: float) -> String:
 	return "%d MB" % maxi(1, roundi(bytes / 1e6))
@@ -122,20 +163,23 @@ func want(who: String, come := true) -> void:
 	if not _running:
 		_run()
 
-func want_all() -> void:
-	for p: Dictionary in waiting():
+func want_all(kind := "character") -> void:
+	for p: Dictionary in waiting(kind):
 		want(p.name, false)
 
 func _run() -> void:
 	_running = true
 	var came := 0
+	var kinds := {}  # of those who wait to be tapped
 	while not queue.is_empty():
 		now = queue.pop_front()
 		part = 0.0
 		desk.far_moved()
 		moved.emit()
 		var who := now
-		var wrong := await _bring(people.filter(func(p: Dictionary) -> bool: return p.name == who)[0])
+		var its := _one(who)
+		var kind: String = its.get("kind", "character")
+		var wrong := await _bring(its)
 		now = ""
 		if wrong != "":
 			queue.clear()
@@ -146,19 +190,35 @@ func _run() -> void:
 			break
 		desk.far_changed()
 		over.emit(who, "")
-		if who in _coming and desk.can_come():
+		if who == starts_in:  # a new panel begins there (again.gd)
+			starts_in = ""
+		elif who in _coming and desk.can_come(kind):
 			desk.tell("")
-			await desk.add(desk._any_style(desk._key(who, 2)))
+			match kind if its.has("kind") else "":
+				"": await desk.add(desk._any_style(desk._key(who, 2)))
+				"character": await desk.add(Mine.key_of_ours(who))
+				"thing": desk.add_thing(Mine.key_of_ours(who))
+				"place": desk.set_place(Mine.key_of_ours(who))
 		else:
 			came += 1
+			kinds[kind] = who
 		if came > 0 and queue.is_empty():
-			desk.tell("%s is ready. Tap to bring them in." % who if came == 1 else "%d characters are ready. Tap somebody." % came, 5)
+			desk.tell(_ready_now(came, kinds), 5)
 		_coming.erase(who)
 	_running = false
 
+static func _ready_now(many: int, kinds: Dictionary) -> String:
+	if kinds.size() > 1:
+		return "%d downloads are ready." % many
+	var last: String = kinds.values()[0]
+	match kinds.keys()[0]:
+		"place": return "%s is ready. It's with the places." % last if many == 1 else "%d places are ready. Tap one to go there." % many
+		"thing": return "%s is ready. Tap to put it in the scene." % last if many == 1 else "%d objects are ready. Tap one to put it in the scene." % many
+	return "%s is ready. Tap to bring them in." % last if many == 1 else "%d characters are ready. Tap somebody." % many
+
 ## One zip: fetched, checked, taken in file by file. What went wrong, or "".
 func _bring(p: Dictionary) -> String:
-	var wrong := await file(from + "download/characters/" + str(p.zip).get_file(), PART, p.size, p.sha256, func(x: float) -> void:
+	var wrong := await file(from + ("download/more/" if p.has("kind") else "download/characters/") + str(p.zip).get_file(), PART, p.size, p.sha256, func(x: float) -> void:
 		part = x
 		desk.far_moved()
 		moved.emit())
@@ -167,17 +227,22 @@ func _bring(p: Dictionary) -> String:
 	var z := ZIPReader.new()
 	if z.open(PART) != OK:
 		return "%s didn't arrive whole. Tap to try again." % p.name
-	for f: Dictionary in p.files:
+	for f: Dictionary in p.get("files", [{name = z.get_files()[0] if z.get_files() else ""}]):
 		knocking = true
-		while desk._busy or is_instance_valid(desk._import) or is_instance_valid(desk._clone) or (is_instance_valid(desk._tale) and (desk._tale.working or not desk._tale.resting)):
+		while desk._busy or (is_instance_valid(desk._import) and not (desk._import is Again and p.get("kind") == "place")) or is_instance_valid(desk._clone) or (is_instance_valid(desk._tale) and (desk._tale.working or not desk._tale.resting)):
 			await get_tree().process_frame
 		knocking = false
-		var out := FileAccess.open(ONE, FileAccess.WRITE)
-		var whole := out != null and out.store_buffer(z.read_file(f.name))
-		if out:
-			out.close()
+		var whole := true
+		if not p.has("kind"):
+			var out := FileAccess.open(ONE, FileAccess.WRITE)
+			whole = out != null and out.store_buffer(z.read_file(f.name))
+			if out:
+				out.close()
 		desk._busy = true
-		whole = whole and await desk.take_in(ONE)
+		if whole and p.has("kind"):
+			whole = await desk.take_ours(p, z.read_file(f.name))
+		elif whole:
+			whole = await desk.take_in(ONE)
 		desk._busy = false
 		if not whole:
 			wrong = "%s doesn't fit. Is there room left on this device?" % p.name
@@ -188,9 +253,7 @@ func _bring(p: Dictionary) -> String:
 			DirAccess.remove_absolute(f)
 	if wrong == "":
 		_got[p.name] = p.sha256
-		var g := FileAccess.open(GOT, FileAccess.WRITE)
-		if g:
-			g.store_var(_got)
+		_note()
 	return wrong
 
 # ---- the internet

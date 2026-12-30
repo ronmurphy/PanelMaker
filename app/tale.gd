@@ -569,8 +569,8 @@ func _cast_page() -> void:
 				places[i] = {place = Stage.ROOM, light = Stage.AS_MADE}
 				_forget_drawings()
 				show_step("cast")))
-		for p: String in Stage.PLACES:
-			row.add_child(_card(p, _stage.card_of(p), places[i].place == p, func() -> void:
+		for p: String in Stage.PLACES.keys() + Mine.ours("place"):
+			row.add_child(_card(Mine.title(p) if p.begins_with("+") else p, _stage.card_of(p), places[i].place == p, func() -> void:
 				places[i].place = p
 				_forget_drawings()
 				show_step("cast")))

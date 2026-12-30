@@ -67,9 +67,7 @@ class Person extends RefCounted:
 const BODY := 0.15  ## so far people keep from objects,
 const NEAR := 0.11  ## and so much further from each other: close enough to fight or to hug
 const CAT := 0.07  ## a cat goes nearer
-const SEAT_HIGH := 0.303  ## the pose Chair is made for this height, this far to the front edge,
-const SEAT_DEEP := 0.166
-const PILLOW := 0.42  ## and Sleep for a pillow this far from the bed's middle
+const PILLOW := 0.42  ## the pose Chair is made for the chair (Thing.SEATS, DEEP), and Sleep for a pillow this far from the bed's middle
 const MOST := 6
 const SPOTS := Rect2(-1.15, -0.8, 2.3, 1.4)  ## where one can stand
 const MOST_THINGS := 10
@@ -107,6 +105,7 @@ var room := {}  ## what Room.of() gave: it stays while another place is tried, s
 var lit := AS_MADE  ## or one of LIGHTS; it stays when the place changes
 var _ground: Node3D  ## the set
 var _solid := []  ## and what is in the way in it: [corners, the box around them]
+var _seats: Array[Thing] = []  ## seats that are part of the place (Thing.seat)
 var _lights: Node3D  ## and its light
 var _flat := []  ## [material, its colour as made] of the windows and the far hills
 var _trying := 0  ## counts up, so that a round of light pictures that isn't wanted any more stops
@@ -162,11 +161,17 @@ func go(to: String) -> void:
 	vp.add_child(_ground)
 	var built: Node3D = _theirs() if Mine.has(place) else Room.build(room) if place == ROOM else (load("res://sets/%s.glb" % PLACES[place].file) as PackedScene).instantiate()
 	_ground.add_child(built)
+	_seats.clear()
+	for s: Array in Mine.light_of(place).get("seats", []) if Mine.is_ours(place) and Mine.has(place) else []:
+		_seats.append(Thing.seat(s))
+		_ground.add_child(_seats[-1].node)
 	_solid.clear()
-	for s: Array in ([] if Mine.has(place) else Room.solid(room) if place == ROOM else PLACES[place].get("solid", [])):
+	for s: Array in (Mine.light_of(place).get("solid", []) if Mine.has(place) else Room.solid(room) if place == ROOM else PLACES[place].get("solid", [])):
 		_solid.append(_bounds(PackedVector2Array(s) if s[0] is Vector2 else _round_one(Vector2(s[0], s[1]), s[2]) if s.size() == 3
 			else PackedVector2Array([Vector2(s[0], s[1]), Vector2(s[2], s[1]), Vector2(s[2], s[3]), Vector2(s[0], s[3])])))
-	for m: MeshInstance3D in [] if Mine.has(place) else built.find_children("*", "MeshInstance3D", true, false):
+	for m: MeshInstance3D in [] if Mine.has(place) and not Mine.is_ours(place) else built.find_children("*", "MeshInstance3D", true, false):
+		if Mine.has(place) and not (m.name.begins_with("Glow") or m.name.begins_with("Moon")):
+			continue
 		var mat := m.mesh.surface_get_material(0) as BaseMaterial3D
 		mat.vertex_color_use_as_albedo = true
 		if m.name.begins_with("Glow"):
@@ -179,12 +184,36 @@ func go(to: String) -> void:
 			mat.metallic_specular = 0.25
 	relight(lit)
 
-## Somebody's own place.
+## Somebody's own place, or one of ours from the app's page: there what shines is a mesh of its own, so that its windows go with the light.
 func _theirs() -> Node3D:
 	var n := Node3D.new()
-	var m := MeshInstance3D.new()
-	m.mesh = Mine.mesh(place)
-	if m.mesh:
+	var all := Mine.mesh(place)
+	if all == null:
+		return n
+	var its := Mine.light_of(place)
+	for i in all.get_surface_count() if Mine.is_ours(place) else 0:
+		var mat := all.surface_get_material(i) as BaseMaterial3D
+		var one := ArrayMesh.new()
+		one.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, all.surface_get_arrays(i))
+		one.surface_set_material(0, mat)
+		var m := MeshInstance3D.new()
+		m.name = ("Glow%d" if mat.shading_mode == BaseMaterial3D.SHADING_MODE_UNSHADED else "Street%d") % i
+		m.mesh = one
+		n.add_child(m)
+	if not Mine.is_ours(place):
+		var m := MeshInstance3D.new()
+		m.mesh = all
+		n.add_child(m)
+	if its.has("moon"):  # where, how large
+		var ball := SphereMesh.new()
+		ball.radius = its.moon[3]
+		ball.height = 2 * ball.radius
+		ball.material = StandardMaterial3D.new()
+		var m := MeshInstance3D.new()
+		m.name = "Moon"
+		m.mesh = ball
+		m.position = Vector3(its.moon[0], its.moon[1], its.moon[2])
+		m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		n.add_child(m)
 	return n
 
@@ -224,11 +253,12 @@ func _split(m: MeshInstance3D, mat: BaseMaterial3D) -> void:
 	var colours: PackedColorArray = a[Mesh.ARRAY_COLOR]
 	var at: PackedVector3Array = a[Mesh.ARRAY_VERTEX]
 	var index: PackedInt32Array = a[Mesh.ARRAY_INDEX]
+	var near := 0.15 if Mine.has(place) else 0.06  # one from the page has shades painted on
 	var parts := {}  # colour, or "" for the rest -> its corners
 	for t in range(0, index.size(), 3):
 		var c := colours[index[t]]
 		var what: Variant = ""
-		if absf(c.r - WINDOW.r) + absf(c.g - WINDOW.g) + absf(c.b - WINDOW.b) < 0.06:
+		if absf(c.r - WINDOW.r) + absf(c.g - WINDOW.g) + absf(c.b - WINDOW.b) < near:
 			what = WINDOW
 		elif (m.transform * at[index[t]]).z < FAR and c.r < 0.6:
 			what = Color(snappedf(c.r, 0.01), snappedf(c.g, 0.01), snappedf(c.b, 0.01))
@@ -264,7 +294,7 @@ static func _far_in(c: Color, from: Dictionary, to: Dictionary) -> Color:
 
 ## The light and the lamps a place has of its own, in the words of PLACES.
 static func own_of(at: String, room_: Dictionary) -> Dictionary:
-	return PLACES[at] if PLACES.has(at) else Mine.DAY if Mine.has(at, "place") else Room.light_of(room_) if room_ else PLACES.Dungeon
+	return PLACES[at] if PLACES.has(at) else Mine.light_of(at) if Mine.has(at, "place") else Room.light_of(room_) if room_ else PLACES.Dungeon
 
 func relight(to: String) -> void:
 	stop_trying()
@@ -309,7 +339,7 @@ func _shine(name_: String) -> void:
 		moon.visible = up == "own" or up == "moon" or (up == "sun" and day)
 		var mat := moon.mesh.surface_get_material(0) as BaseMaterial3D
 		mat.vertex_color_use_as_albedo = not (up == "moon" and day)  # by night a place's sun is its moon
-		mat.albedo_color = Color("e9e4cf") if up == "moon" and day else Color.WHITE
+		mat.albedo_color = Color("e9e4cf") if up == "moon" and day else Color("fff0a8") if day and Mine.has(place) else Color.WHITE  # one from the page has a plain ball
 
 func _lamp(a: Array, keep: float) -> void:
 	if keep <= 0.0:
@@ -430,7 +460,7 @@ func take_out(p: Person) -> void:
 
 func stand(p: Person, spot: Vector2, turn: float) -> void:
 	var free := ground if p.pose in ["Chair", "Sleep"] else spots  # a chair may stand further out
-	p.spot = spot.clamp(free.position, free.end)
+	p.spot = spot if p.pose == "Chair" and _seats.any(func(t: Thing) -> bool: return t.spot.distance_to(spot) < 0.02) else spot.clamp(free.position, free.end)
 	p.turn = wrapf(turn, -180, 180)
 	settle()
 
@@ -452,13 +482,13 @@ func settle() -> void:
 		var high := 0.0
 		var ahead := 0.0
 		var kinds: Dictionary = Thing.SEATS if p.pose == "Chair" else Thing.BEDS if p.pose == "Sleep" else {}
-		for t in things:
-			if t.kind in kinds and not t in taken and t.spot.distance_to(p.spot) < 0.02:
+		for t in things + _seats:
+			if (t.kind in kinds or t.own and p.pose == "Chair") and not t in taken and t.spot.distance_to(p.spot) < 0.02:
 				p.on = t
 				taken.append(t)
 				p.turn = t.turn
-				high = kinds[t.kind] * t.size - (SEAT_HIGH if p.pose == "Chair" else 0.0)
-				ahead = (t.size - 1.0) * (SEAT_DEEP if p.pose == "Chair" else -PILLOW)
+				high = t.high() - Thing.SEATS.chair if p.pose == "Chair" else kinds[t.kind] * t.size
+				ahead = t.deep() - Thing.DEEP.chair if p.pose == "Chair" else (1.0 - t.size) * PILLOW
 				break
 		var at := p.spot + Vector2(sin(deg_to_rad(p.turn)), cos(deg_to_rad(p.turn))) * ahead
 		p.hero.position = Vector3(at.x, high if p.on else p.lift, at.y)
@@ -515,13 +545,16 @@ func keep_in(who: int, top := 0.0, low := size.y) -> void:
 static func _over(t: Thing, at: Vector2) -> bool:
 	return t.away(at) <= 0.0
 
-## The nearest chair (or bed) nobody else has.
+## The nearest chair (or bed) nobody else has; a throne of the place itself when no chair stands free.
 func free_one(p: Person, kinds: Dictionary) -> Thing:
 	var best: Thing
 	for t in things:
 		if t.kind in kinds and not people.any(func(o: Person) -> bool: return o != p and o.on == t):
 			if best == null or t.spot.distance_to(p.spot) < best.spot.distance_to(p.spot):
 				best = t
+	for t in _seats if best == null and kinds.has("chair") else []:
+		if not people.any(func(o: Person) -> bool: return o != p and o.on == t):
+			return t
 	return best
 
 ## Somebody takes on another pose: down onto a chair or a bed, or up from it. False when a chair is needed and there is no room for one more object.
@@ -549,7 +582,7 @@ func take_pose(p: Person, pose: String) -> bool:
 	p.pose = pose
 	if before:  # up, and a step away from it: ahead of a chair, beside a bed
 		var a := deg_to_rad(before.turn)
-		var d := Vector2(sin(a), cos(a)) * (before.ground().end.y + BODY + p.hero.wide + 0.04) if before.kind in Thing.SEATS else Vector2(cos(a), -sin(a)) * (before.ground().end.x + BODY + p.hero.wide + 0.04)
+		var d := Vector2(sin(a), cos(a)) * (before.ground().end.y + BODY + p.hero.wide + 0.04) if before.own or before.kind in Thing.SEATS else Vector2(cos(a), -sin(a)) * (before.ground().end.x + BODY + p.hero.wide + 0.04)
 		if d.y < 0 and before.kind in Thing.BEDS:
 			d = -d  # on the reader's side
 		if not spots.has_point(before.spot + d) and spots.has_point(before.spot - d):
@@ -709,7 +742,13 @@ func _towards(from: Vector2, to: Vector2, me: Callable, those: Array, within: Re
 
 ## A finger drags somebody there: they stop at what stands there and at others. Who sits or lies on something takes it along.
 func walk(p: Person, spot: Vector2, turn: float) -> void:
-	if p.on:
+	if p.on and p.on.own:  # a throne stays where it is: they get up when they are dragged down to the floor
+		if spots.has_point(spot):
+			p.pose = "Stand" if "Stand" in p.hero.poses() else p.hero.poses()[0]
+			p.mood = ""
+			p.hero.pose(p.pose)
+			stand(p, clear(spot, BODY + p.hero.wide, [p]), turn)
+	elif p.on:
 		push(p.on, spot, turn)
 	elif spot.is_equal_approx(p.spot) and p.pose != "Sleep":  # only turned round
 		stand(p, spot, turn)

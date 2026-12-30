@@ -388,6 +388,7 @@ func show_tab(t: String) -> void:
 			_adding = "Characters"
 		_lights_open = false
 		_clones = ""
+		_removing = false
 	tab = t
 	if (t != "Move" or making != "Panel") and stage.held >= 0:  # an object is only spoken of there
 		stage.held = -1
@@ -411,7 +412,9 @@ func show_tab(t: String) -> void:
 		_list.add_child(_button("Add someone", show_tab.bind("Add")))
 		_note("Or save it as it is: a picture of the place alone.")
 		return
-	match t if making == "Panel" else "":
+	if _removing and making == "Panel":  # the whole page is for that
+		_remove_some("place" if t == "Place" else "thing" if _adding == "Objects" else "character")
+	match t if making == "Panel" and not _removing else "":
 		"Place":
 			var rooms := GridContainer.new()
 			rooms.name = "Parts"
@@ -426,10 +429,12 @@ func show_tab(t: String) -> void:
 				_lights()
 			else:
 				_head("Pick a place")
-				_grid("place", ([Stage.ROOM] if stage.room else []) + Stage.PLACES.keys(), stage.place, set_place)
+				_grid("place", ([Stage.ROOM] if stage.room else []) + Stage.PLACES.keys() + Mine.ours("place"), stage.place, set_place)
+				_more("place")
 				if Mine.of("place"):
 					_head("Your Models")
 					_grid("place", Mine.of("place"), stage.place, set_place)
+				_remove_button("place")
 		"Add":
 			var many := stage.people.size() + stage.things.size()
 			if _adding == "Here" and many == 0:
@@ -582,7 +587,7 @@ func _parts(name_: String, all: Dictionary, now: String) -> void:
 	var g := GridContainer.new()
 	g.name = name_
 	for h: String in all:
-		var b := _button(all[h], func() -> void: _adding = h; show_tab.call_deferred("Add"))
+		var b := _button(all[h], func() -> void: _adding = h; _removing = false; show_tab.call_deferred("Add"))
 		b.toggle_mode = true
 		b.set_pressed_no_signal(h == now)
 		b.clip_text = true
@@ -602,28 +607,30 @@ func _bring_in() -> void:
 	if _clones != "":
 		_clones_here(full)
 		return
-	if _known().is_empty() and not web.waiting().is_empty():
+	if _known().is_empty() and not web.waiting("character").is_empty():
 		var first := GridContainer.new()
 		first.name = "Files"
-		for b: Button in [_get_all(), _button("I have files", func() -> void: _own_files = not _own_files; show_tab.call_deferred("Add"))]:
+		for b: Button in [_get_all("character"), _button("I have files", func() -> void: _own_files = not _own_files; show_tab.call_deferred("Add"))]:
 			b.clip_text = true
 			first.add_child(b)
 		_list.add_child(first)
 		if not _own_files:
-			_far()
+			_far("character")
 			return
 	if _known().is_empty():
-		_file_buttons("Files" if web.waiting().is_empty() else "Files2")
+		_file_buttons("Files" if web.waiting("character").is_empty() else "Files2")
 	var friends := _friends()
 	if friends:  # everybody opened once stays here to pick from, also when the panel is full
-		var clone := _button("Clone", open_clone)
-		clone.name = "Clone"
-		_list.add_child(clone)
+		if _clonable():
+			var clone := _button("Clone", open_clone)
+			clone.name = "Clone"
+			_list.add_child(clone)
 		_people(friends, full)
-	if not _known().is_empty() and not web.waiting().is_empty():
-		_head("More to get" if friends else "To get")
-		_list.add_child(_get_all())
-	_far()
+	if _known().is_empty():
+		_far("character")
+	else:
+		_more("character", "More to get" if friends else "To get")
+		_remove_button("character")
 
 ## Says so when nobody else fits in, with the way to more room.
 func _is_full() -> bool:
@@ -689,7 +696,7 @@ func _yours() -> void:
 		_clones_here(_is_full())
 		return
 	var people := Mine.of("character") + _files_only()
-	if people.is_empty() and Mine.all().is_empty():
+	if people.is_empty() and Mine.none():
 		_note("Your own characters, objects and places. Let an AI chat make one, or bring in a .glb file from any 3D program, or a zip of them. They stay on this device.")
 	if people:
 		_head("Characters")
@@ -738,9 +745,98 @@ func _pencil(card: Button, key: String) -> void:
 		b.draw_colored_polygon(PackedVector2Array([c + d * 7.5 + n, c + d * 7.5 - n, c - d * 3.5 - n, c - d * 7.5, c - d * 3.5 + n]), DARK))
 	card.add_child(b)
 
-func _get_all() -> Button:
-	var all := web.waiting()
-	var b := _button("Get all (%s)" % Web.mb(all.reduce(func(sum: float, p: Dictionary) -> float: return sum + p.size, 0.0)), web.want_all, true)
+## What else there is on the app's page: "character", "thing" or "place".
+func _more(kind: String, head := "More to get") -> void:
+	if web.waiting(kind).is_empty():
+		return
+	_head(head)
+	_list.add_child(_get_all(kind))
+	_far(kind)
+
+## At the end of a page with something from the app's page on it.
+func _remove_button(kind: String) -> void:
+	if web.got(kind).is_empty():
+		return
+	var b := _button("Remove downloads", func() -> void:
+		_removing = true
+		_doomed = ""
+		_tray.scroll_vertical = 0
+		show_tab.call_deferred(tab))
+	b.name = "Remove"
+	_list.add_child(b)
+
+## The same page, only with what can be removed: a tap asks, the next one does it.
+func _remove_some(kind: String) -> void:
+	var back := _button("Done", func() -> void:
+		_removing = false
+		_tray.scroll_vertical = 0
+		show_tab.call_deferred(tab), true)
+	back.name = "Done"
+	_list.add_child(back)
+	_note("Tap what to remove. You can get it again later.")
+	var g := GridContainer.new()
+	g.name = "Gone"
+	for p: Dictionary in web.got(kind):
+		var b := picture_card("Remove it?" if p.name == _doomed else p.name, web.faces[p.name][0])
+		b.set_meta("picture", true)
+		if p.name == _doomed:
+			for s in ["normal", "hover", "pressed"]:
+				b.add_theme_stylebox_override(s, _flat(RED, 12, 5))
+		b.pressed.connect(func() -> void:
+			if _doomed != p.name:
+				_doomed = p.name
+				show_tab.call_deferred(tab)
+			else:
+				throw_out.call_deferred(p))
+		var x := Control.new()
+		x.mouse_filter = MOUSE_FILTER_IGNORE
+		x.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
+		x.draw.connect(func() -> void:
+			var m := Vector2(x.size.x - 18, 18)
+			x.draw_circle(m, 14, RED, true, -1, true)
+			for d: Vector2 in [Vector2(5, 5), Vector2(5, -5)]:
+				x.draw_line(m - d, m + d, INK, 3, true))
+		b.add_child(x)
+		g.add_child(b)
+	_list.add_child(g)
+
+## Something from the app's page leaves this device, and the scene; it can be had again. A clone waits for its hero to come back.
+func throw_out(p: Dictionary) -> void:
+	if _busy or p.name == web.now or p.name in web.queue:
+		return
+	_doomed = ""
+	var key := Mine.key_of_ours(p.name) if p.has("kind") else _key(p.name, 2)
+	for q: Stage.Person in stage.people.filter(func(o: Stage.Person) -> bool: return _body(o.key) == key):
+		stage.take_out(q)
+	var was := stage.place
+	if p.has("kind"):
+		Mine.remove(key)
+		Thing.forget(key)
+	else:
+		for s: int in STYLES:
+			for f: String in [_file(key, s) + ".glb", _file(key, s) + ".png"]:
+				DirAccess.remove_absolute(HEROES.path_join(f))
+	for k: String in pics.keys():
+		if _body(k) == key:
+			pics.erase(k)
+	web.forget(p.name)
+	stage.put(stage.things.filter(func(t: Thing) -> bool: return Thing.there(t.kind)).map(func(t: Thing) -> Dictionary: return t.state()))
+	if was == key:
+		_go("Archway")
+	for s: Dictionary in _back:  # Undo doesn't look for it any more
+		s.people = s.people.filter(func(w: Dictionary) -> bool: return _body(w.key) != key)
+		s.things = s.get("things", []).filter(func(w: Dictionary) -> bool: return w.kind != key)
+		if s.street == key:
+			s.street = "Archway"
+	stage.redraw()
+	_removing = _removing and not web.got(p.get("kind", "character")).is_empty()
+	_arrange()
+	show_tab(tab)
+	tell("%s is removed." % p.name)
+
+func _get_all(kind: String) -> Button:
+	var all := web.waiting(kind)
+	var b := _button("Get all (%s)" % Web.mb(all.reduce(func(sum: float, p: Dictionary) -> float: return sum + p.size, 0.0)), web.want_all.bind(kind), true)
 	b.name = "All"
 	return b
 
@@ -749,9 +845,11 @@ func _objects() -> void:
 	var full := stage.things.size() >= Stage.MOST_THINGS
 	if full:
 		_note("The scene is full: %d objects are the most. Take one out first." % Stage.MOST_THINGS)
-	var g := _grid("thing", Thing.KINDS, "", add_thing)
+	var g := _grid("thing", Array(Thing.KINDS) + Mine.ours("thing"), "", add_thing)
 	if full:
 		_gray(g)
+	_more("thing")
+	_remove_button("thing")
 
 func add_thing(kind: String) -> void:
 	if _busy or stage.things.size() >= Stage.MOST_THINGS:
@@ -785,9 +883,8 @@ func take_thing(i := stage.held) -> void:
 	remember()
 	var gone := _thing_names()[i]
 	for p in stage.people:
-		if p.on == stage.things[i] and p.pose == "Chair":  # down onto the ground
-			p.pose = "Sit" if "Sit" in p.hero.poses() else p.hero.poses()[0]
-			wear(p.hero, p.pose, p.mood)
+		if p.on == stage.things[i] and p.pose == "Chair":
+			_no_chair(p)
 	var left := stage.things.map(func(t: Thing) -> Dictionary: return t.state())
 	left.remove_at(i)
 	stage.held = -1
@@ -796,14 +893,16 @@ func take_thing(i := stage.held) -> void:
 	show_tab(tab)
 	tell("%s is out. Undo brings it back." % gone)
 
-## Who can be had from the internet: gray, with their size. A tap gets them, and they walk in.
-func _far() -> void:
-	if web.waiting().is_empty():
-		return
+## Who, or what, can be had from the internet: gray, with the size. A tap gets them, and they walk in; a place opens.
+func _far(kind: String) -> void:
+	if not web.waiting(kind).is_empty():
+		_list.add_child(far_cards(kind, web.want))
+
+func far_cards(kind: String, get_it: Callable) -> GridContainer:
 	var g := GridContainer.new()
 	g.name = "Far"
-	for p: Dictionary in web.waiting():
-		var b := _button(p.name, web.want.bind(p.name))
+	for p: Dictionary in web.waiting(kind):
+		var b := _button(p.name, func() -> void: get_it.call(p.name))
 		b.expand_icon = true
 		b.icon = web.faces[p.name][1]
 		b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -832,24 +931,31 @@ func _far() -> void:
 			over.draw_string(f, Vector2(over.size.x - w, bottom - 7), t, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, DARK))
 		b.add_child(over)
 		g.add_child(b)
-	_list.add_child(g)
+	return g
 
 func far_moved() -> void:
 	get_tree().call_group("far", "queue_redraw")
 
 ## Another list, or somebody arrived.
 func far_changed() -> void:
+	if is_instance_valid(_import) and _import is Again:
+		(_import as Again).far_changed()
 	_arrange()
 	if making != "Panel" or _busy:
 		return
-	if tab == "Add":
-		show_tab("Add")
+	if tab in ["Add", "Place"]:
+		show_tab(tab)
 	elif _awake and stage.people.is_empty() and _known().is_empty() and web.here():
 		show_tab("Add")
 
-## Somebody just got from the internet may walk in: nothing else was begun meanwhile.
-func can_come() -> bool:
-	return tab == "Add" and making == "Panel" and not _busy and stage.people.size() < stage.most and not is_instance_valid(_import) and not is_instance_valid(_clone)
+## Somebody or something just got from the internet may come in: nothing else was begun meanwhile.
+func can_come(kind := "character") -> bool:
+	if making != "Panel" or _busy or is_instance_valid(_import) or is_instance_valid(_clone) or is_instance_valid(_tale):
+		return false
+	match kind:
+		"place": return tab == "Place"
+		"thing": return tab == "Add" and _adding == "Objects" and stage.things.size() < Stage.MOST_THINGS
+	return tab == "Add" and stage.people.size() < stage.most
 
 ## A hero with clones has a small down arrow on their card.
 func _asleep(card: Button, b: Button) -> void:
@@ -884,7 +990,7 @@ func _clones_here(full: bool) -> void:
 		_clones = ""
 		show_tab.call_deferred("Add"))
 	_list.add_child(back)
-	_head(_clones)
+	_head(_title(_clones))
 	for key: String in [_any_style(_clones, 2)] + Paint.clones_of(_clones).map(func(k: String) -> String: return _any_style(k, 2)):
 		var h := HBoxContainer.new()
 		h.add_theme_constant_override("separation", 8)
@@ -912,8 +1018,8 @@ func open_clone(key := "") -> void:
 		return
 	if key == "":
 		var here := _body(_who().key) if _who() else ""
-		key = here if here != "" and not here.begins_with("+") else _body(_files()[0]) if _files() else ""
-	if key == "" or key.begins_with("+"):
+		key = here if here in _clonable().map(_body) else _body(_clonable()[0]) if _clonable() else ""
+	if not _body(key) in _clonable().map(_body):
 		return
 	_clone = CloneMaker.new(self, key)
 	_clone.tree_exiting.connect(func() -> void: _clone_shut = Time.get_ticks_msec())
@@ -1308,14 +1414,18 @@ func _files() -> Array:
 
 ## Everybody there is: our characters, and the ones people made.
 func _known() -> Array:
-	return _files() + Mine.of("character").filter(_has)
+	return _files() + (Mine.ours("character") + Mine.of("character")).filter(_has)
 
 ## Ours, from the app's page: "Panel Friends".
 func _friends() -> Array:
-	return _files().filter(_is_friend)
+	return _files().filter(_is_friend) + Mine.ours("character").filter(_has)
 
 func _is_friend(key: String) -> bool:
-	return _body(key) in Web.FRIENDS or web.faces.has(_body(key))
+	return _body(key) in Web.FRIENDS or web.faces.has(_body(key)) or Mine.is_ours(key)
+
+## Who can be cloned: everybody made for the app.
+func _clonable() -> Array:
+	return _files() + Mine.ours("character").filter(Mine.paints)
 
 ## Characters made for the app that aren't on its page: somebody was given their file. They belong under "Your Models".
 func _files_only() -> Array:
@@ -1330,7 +1440,7 @@ static func _body(key: String) -> String:
 
 static func _glb(key: String) -> String:
 	if key.begins_with("+"):
-		return Mine.file(key) if Mine.has(key, "character") else ""
+		return Mine.file(_body(key)) if Mine.has(_body(key), "character") and not "@" in key else ""
 	return HEROES.path_join(_file(_body(key), _style_of(key)) + ".glb")
 
 ## The picture for its card.
@@ -1339,10 +1449,10 @@ static func _png(key: String) -> String:
 
 ## The body, from its file: one of ours, or somebody's own model.
 static func _read(key: String) -> Hero:
-	return Mine.hero(key) if key.begins_with("+") else Hero.load_file(_glb(key))
+	return Mine.hero(_body(key)) if key.begins_with("+") else Hero.load_file(_glb(key))
 
 static func _title(key: String) -> String:
-	return Mine.title(key) if key.begins_with("+") else Paint.clones().get(_base(key), {}).get("name", _body(key))
+	return Mine.title(key) if key.begins_with("+") and not "~" in key else Paint.clones().get(_base(key), {}).get("name", _body(key))
 
 static func _style_of(key: String) -> int:
 	return int(key.get_slice("@", 1)) if "@" in key else 2
@@ -1735,6 +1845,8 @@ func _wear_state(s: Dictionary) -> void:
 		p.mood = w.mood if _moods(p.hero).has(w.mood) else ""
 		p.balloon.say(w.text, w.place)
 		stage.stand(p, w.spot, w.turn)
+		if p.pose == "Chair" and p.on == null:  # the chair, or the place with the throne, isn't here any more
+			_no_chair(p)
 		wear(p.hero, p.pose, p.mood)
 	stage.redraw()
 
@@ -1814,8 +1926,23 @@ func set_gate(wide: bool) -> void:
 
 func set_place(p: String) -> void:
 	remember()
-	stage.go(p)
+	_go(p)
 	show_tab.call_deferred(tab)
+
+## To another place. Who sat on a throne of the one before gets up.
+func _go(to: String) -> void:
+	var sat := stage.people.filter(func(p: Stage.Person) -> bool: return p.on != null and p.on.own)
+	stage.go(to)
+	stage.settle()
+	for p: Stage.Person in sat:
+		if p.on == null:
+			_no_chair(p)
+			stage.stand(p, stage.clear(Vector2(p.spot.x, -0.4), Stage.BODY + p.hero.wide, [p]), p.turn)
+
+## Down onto the ground.
+func _no_chair(p: Stage.Person) -> void:
+	p.pose = "Sit" if "Sit" in p.hero.poses() else p.hero.poses()[0]
+	wear(p.hero, p.pose, p.mood)
 
 func set_light(l: String) -> void:
 	remember()
@@ -2062,7 +2189,16 @@ func welcomed(key: String, new: bool) -> void:
 		elif kind == "character":
 			await _pictures_of(key)
 		tell("%s is with Your Models." % Mine.title(key) if kind != "place" else "Welcome to %s!" % Mine.title(key), 5)
-	elif kind == "character":
+	else:
+		await _made_new(key)
+	stage.redraw()
+	_arrange()
+	show_tab.call_deferred("Add")
+
+## Another file for the same model: it changes wherever it stands.
+func _made_new(key: String) -> void:
+	var kind: String = Mine.all()[key].kind
+	if kind == "character":
 		_busy = true
 		var here := stage.people.filter(func(p: Stage.Person) -> bool: return p.key == key)
 		var first := _read(key)
@@ -2080,15 +2216,23 @@ func welcomed(key: String, new: bool) -> void:
 				wear(n, p.pose, p.mood)
 			if here.is_empty():
 				first.free()
+		await _renew_clones(key)
 		_busy = false
 	else:
 		Thing.forget(key)
 		if kind == "place" and stage.place == key:
 			stage.go(key)
 		stage.put(stage.things.map(func(t: Thing) -> Dictionary: return t.state()))
-	stage.redraw()
-	_arrange()
-	show_tab.call_deferred("Add")
+
+## One of ours from the app's page is on the shelf; a newer one takes the place of the old.
+func take_ours(p: Dictionary, glb: PackedByteArray) -> bool:
+	var had := Mine.has(Mine.key_of_ours(p.name))
+	var key := Mine.take(p, glb)
+	if had and key != "":
+		pics.erase(key)
+		await _made_new(key)
+		stage.redraw()
+	return key != ""
 
 ## Somebody's own model is deleted: it leaves the scene too.
 func sent_away(key: String, gone: String) -> void:
@@ -2265,11 +2409,11 @@ func _renew_clones(file: String, only := "") -> void:
 			var key := _file(k, s)
 			pics.erase(key)
 			if only == "":  # a changed clone has its new picture already
-				DirAccess.remove_absolute(HEROES.path_join(key + ".png"))
+				DirAccess.remove_absolute(_png(key))
 			var here := stage.people.filter(func(p: Stage.Person) -> bool: return p.key == key)
 			var first: Hero = null
 			for p: Stage.Person in here:
-				var h := Hero.load_file(_glb(key))
+				var h := _read(key)
 				if h == null:
 					break
 				if first:
@@ -2290,6 +2434,8 @@ func _renew_clones(file: String, only := "") -> void:
 				wear(h, p.pose, p.mood)
 
 var _friends_were := []
+var _removing := false  ## the pages Place and Add show what came from the app's page, to be removed
+var _doomed := ""  ## tapped once
 
 func imported(said: String) -> void:
 	if _friends() != _friends_were:  # shows them
