@@ -312,6 +312,36 @@
 				0.0
 			]
 		},
+		"Leap": {
+			"of": "monk",
+			"turns": "ppb5PQAAAAAAAAAAgRd+P3ljdz5OXlY93h8lMScOeD95Y3c+Tl5WPX4ZBDEnDng/emN3Pk5eVj09JkYxJw54P0AcDT2CgKI83UmQu4/Lfz8bGKs+73LPPfo9Sj1/jW8/wrSKPmuTjj31UeA8dq51P8O0ij5sk449DVLgPHaudT/XPbw9qev1Pcz3ObsXDn0/NoI1PhJClT2rZSq9WAd7PzqCNT4OQpU9oGUqvVgHez8HLia/4V7puf2TbT0RKkI/mCLgPaoXeT2yKYE7zft9P5s++b3Ox1Q91/nQO1y+fT/aM9c9bNCIvX9a5L0VZnw/r9o2P1h4Ib4Dcee8sWguPw9UJD/lNSS9p8sJPaPWQz8=",
+			"low": 0.3248,
+			"face": [
+				"open",
+				"up",
+				"grin"
+			],
+			"hips": [
+				0.0,
+				0.2472,
+				0.0206
+			]
+		},
+		"JumpBack": {
+			"of": "monk",
+			"turns": "fdyOvQAAAAAAAAAAXGB/P2ODDr4AAAAAAAAAADaCfT9jgw6+AAAAAAAAAAA2gn0/Y4MOvgAAAAAAAAAANoJ9P81Z+b2zMK67UFUxvZjZfT8glBW/E4L/PZstrz5vqTk/0Jcwv5BcmL36icU+N6sbP2mxLj9LwJa+/3cnv0m6D74glBW/E4L/vZstr75vqTk/0Jcwv5BcmD36icW+N6sbP2mxLj9LwJY+/3cnP0m6D76VAQ6/K1SHPQ0ctz3GF1M//1+1PPeb9T2jHEk7hRZ+P/WhZL48MPM9u5PgPFyUdz/X48W+8JbBvWDUvr3ZpWk/oKFcPZP0Db4w6G68GSB9P+co971Pcw2+0PCKvHmeez8=",
+			"low": 0.2976,
+			"face": [
+				"wide",
+				"up",
+				"a"
+			],
+			"hips": [
+				0.0,
+				0.2472,
+				-0.0309
+			]
+		},
 		"Wave": {
 			"of": "monk",
 			"turns": "AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAA0fIOvRTYfz8AAAAAAAAAANHyDr0U2H8/Fdh/MdPyDq/R8g69FNh/P9PyjrymsJ+50Heyvaz8fj8wDBw+ylKJvo8/8T0JpHE/JQwYPUfusb7QfgM9D7dvP//XujzJq8U7xUJSPFzofz/+jhW/qZRrve6LC7/YORk/4sYRv/OM0r1e5Ai/96UdP4doLj8cMPI9vtA0P2dIG76jroa7ej8KOpAqLTzH+38/I3GZO1T06jjWT0e8bvp/PwEAgDKAAgAyAf+jsAAAgD+jroa7ej8KupAqLbzH+38/I3GZO1T06rjWT0c8bvp/PwEAgDKAAgCyAf+jMAAAgD8=",

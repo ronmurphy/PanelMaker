@@ -1,1 +1,1 @@
-New on the Pose page: a Height slider. Let somebody stand on a table, jump, or fly over their friends' heads.
+Two new poses for everybody on two legs, right behind Walk: Leap and Jump Back. Your own models can do them too.

@@ -2238,6 +2238,9 @@ func _small_pictures(h: Hero, key: String, only_face := false) -> void:
 		if h.beast:  # more from the side: it is long
 			var up := Vector3(0, h.aloft(), 0)
 			c.look_at_from_position(Vector3(1.95, 1.05, 2.3) * k * (1.0 + h.wide * 1.2) + up, Vector3(0, 0.5, 0) * k + up)
+		elif h.aloft() > 0.05:  # a jump, from the side
+			var up := Vector3(0, h.aloft(), 0)
+			c.look_at_from_position(Vector3(2.45, 0.85, 1.85) * k + up, Vector3(0, 0.52, 0) * k + up)
 		if p == "Sleep" and not (h.beast and h.wide > 0.1):  # from the side, a little from above; a chest as it always stands
 			c.look_at_from_position(Vector3(2.4, 1.5, 1.3) * k, Vector3(0, 0.13, 0))
 		mine["pose:" + p] = await _shot(v)

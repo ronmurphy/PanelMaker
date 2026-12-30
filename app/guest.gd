@@ -18,7 +18,7 @@ const LIKE := {  ## a face the file doesn't have: the nearest ones
 	eyes = {down = ["shut", "narrow"], side = ["open"], wide = ["open"], happy = ["shut"], narrow = ["open"], shut = ["happy"]},
 	brow = {glad = ["up"], up = ["normal"], sad = ["up"], angry = ["normal"]},
 	mouth = {normal = ["flat"], flat = ["normal", "smile"], grin = ["smile"], a = ["o", "grin"], o = ["a"], frown = ["flat"], smile = ["grin"]}}
-const EMPTY_HANDS := ["Wave", "Cheer", "Sit", "Chair", "Hurt", "Sleep"]  ## what they hold is put away
+const EMPTY_HANDS := ["JumpBack", "Wave", "Cheer", "Sit", "Chair", "Hurt", "Sleep"]  ## what they hold is put away
 const MOST_BYTES := 100_000_000
 const MOST_POINTS := 2_000_000
 const HIGH := 1.0  ## how high a character comes in when its file doesn't say it was made for Panel Maker

@@ -156,6 +156,7 @@ func _take(scene: Node, state: GLTFState) -> bool:
 ## Poses made after the character's file was: the app brings them (sets/moves.json, by workshop/moves.sh), so nobody has to be
 ## downloaded again for a new pose. Whose they are is told by the bones.
 static var _moves := {}
+const BEHIND := {Chair = ["Sit"], Sleep = ["Sit", "Chair"], Leap = ["Walk", "Shamble"], JumpBack = ["Leap"]}  ## where one looks for them among the others
 
 func _more_poses(json: Dictionary) -> void:
 	if _moves.is_empty():
@@ -184,13 +185,13 @@ func _more_poses(json: Dictionary) -> void:
 			a.rotation_track_insert_key(t, 0.0, Quaternion(at[i * 7 + 3], at[i * 7 + 4], at[i * 7 + 5], at[i * 7 + 6]).normalized())
 		lib.add_animation(n, a)
 		away[n] = p.away
-		var faces_now := pose_faces  # behind Sit, where one looks for them
+		var faces_now := pose_faces
+		var where_to: Array = faces_now.keys().filter(func(k: String) -> bool: return k in BEHIND.get(n, []))
 		pose_faces = {}
-		var late := faces_now.has("Hurt")
 		for k: String in faces_now:
-			if late and k == "Cheer":
-				pose_faces[n] = p.face
 			pose_faces[k] = faces_now[k]
+			if where_to and k == where_to[-1]:
+				pose_faces[n] = p.face
 		pose_faces[n] = p.face
 
 ## The bones of a file: name -> where each one starts from its parent.
