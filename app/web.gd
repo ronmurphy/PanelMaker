@@ -9,7 +9,7 @@ signal over(who: String, wrong: String)  ## somebody is here, or what went wrong
 
 ## Those who are on that page, for when there is no list yet: "Panel Friends" on the page Add. Everybody else came from a file: "Your Models".
 const FRIENDS := ["Goblin", "Skeleton", "Calico", "Bandit", "Ginger", "Se'rah", "Kheldar", "Zombie", "Owlbear", "Wolf", "Dire Wolf", "Winter Wolf", "Mimic",
-	"Red Dragon Wyrmling", "Fighter", "Cleric", "Rogue", "Wizard", "Barbarian", "Paladin", "Ranger", "Bard", "Druid", "Monk", "Sorcerer", "Warlock", "Tinkerer", "Dragonborn"]
+	"Red Dragon Wyrmling", "Fighter", "Cleric", "Rogue", "Wizard", "Barbarian", "Paladin", "Ranger", "Bard", "Druid", "Monk", "Sorcerer", "Warlock", "Tinkerer", "Dragonborn", "Haf"]
 const FROM := "https://github.com/ronmurphy/PanelMaker/releases/"
 const LIST := "user://web.json"  ## the list as it was last, for when there is no internet
 const MORE := "user://more.json"  ## and the second one: objects, places, and characters that are models like people's own (mine.gd). Apps before 0.2.29 don't know it
