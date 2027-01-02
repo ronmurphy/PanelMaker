@@ -15,7 +15,7 @@ const PALETTES := {
 	"Polar": {hair = "eef1f4", armor = "dfe5eb", cloak = "7f97ad", clothes = "a9bccb", shirt = "f4f1ea", leather = "8d7c6c", glow = "bfeaff", bones = "f0ede4", fur = "eceff2", white = "fbfaf6", orange = "d8ccba", dark = "a9b1ba", Claws = "2a2d33", Scales = "e4ebf0"},  # skin, eyes and steel stay
 }
 const ROLES := {Skin = "skin", Hair = "hair", Armor = "armor", Cloak = "cloak", Hood = "cloak", Cloth = "cloak", Clothes = "clothes", Vest = "clothes", Book = "clothes", Scabbard = "clothes", Shirt = "shirt",
-	Leather = "leather", Boots = "leather", Pants = "leather", Ears = "clothes", Metal = "metal", Gold = "metal", Glow = "glow", Eyes = "eyes", Bones = "bones", Horns = "bones", Antlers = "bones", Leaves = "cloak", Headband = "cloak", Panel = "dark", Trim = "metal", Joints = "dark", Belly = "shirt", Fins = "orange", Bolt = "glow", Fur = "fur", White = "white", Dark = "dark", Orange = "orange", Muzzle = "orange", Feathers = "fur", Face = "orange", Beak = "metal", Claws = "dark", Scar = "glow", Wood = "leather", Flesh = "skin", Scales = "skin"}
+	Leather = "leather", Boots = "leather", Pants = "leather", Ears = "clothes", Metal = "metal", Gold = "metal", Glow = "glow", Eyes = "eyes", Bones = "bones", Horns = "bones", Antlers = "bones", Leaves = "cloak", Headband = "cloak", Panel = "dark", Trim = "metal", Joints = "dark", Belly = "shirt", Fins = "orange", Bolt = "glow", Fur = "fur", White = "white", Dark = "dark", Orange = "orange", Muzzle = "orange", Feathers = "fur", Face = "orange", Beak = "metal", Claws = "dark", Scar = "glow", Wood = "leather", Flesh = "skin", Scales = "skin", Jelly = "glow"}
 const CLONES := "user://clones.dat"
 
 ## The parts of a hero one can paint; "_" holds colours that always stay (a cat's nose).
@@ -246,7 +246,7 @@ static func wear(h: Hero, to: Dictionary, by: Node, side := 0, again := false) -
 		if to.is_empty():
 			m.mesh = old
 			continue
-		var cat := h.painted and m.name == "Body"
+		var cat := h.painted and (m.name == "Body" or String(m.name).begins_with("Jelly"))
 		var made: ArrayMesh = null
 		var mats := []
 		var arrays := []
@@ -272,6 +272,7 @@ static func wear(h: Hero, to: Dictionary, by: Node, side := 0, again := false) -
 					for k in c.size():
 						if not seen.has(c[k]):
 							var o := shaded(c[k], p) if cat else one(c[k].linear_to_srgb() if raw else c[k], p)
+							o.a = c[k].a  # clear jelly stays clear
 							seen[c[k]] = o.srgb_to_linear() if raw else o
 						c[k] = seen[c[k]]
 					a[Mesh.ARRAY_COLOR] = c

@@ -1,6 +1,7 @@
 extends Control
 ## Panel Maker's page. Upright phone: the panel on top, the choices under it, tabs at the bottom.
 ## Tablet, PC or a phone on its side: tools left, the panel in the middle, the choices right.
+## The choices are the same on every page: slim lines on top (slim.gd), which stay, and under them the cards, which scroll.
 
 const BACK := Color("211c2b")
 const BAR := Color("2d2639")
@@ -42,6 +43,8 @@ var _back: Array[Dictionary] = []
 var _lights_open := false  ## on the page Place: the lights to pick from, instead of the places
 var _light_pics := {}  ## the scene as it is now, small, in every light
 var _light_of := {}  ## the scene those pictures show
+var _view_pics := {}  ## and the scene from every view of the page Camera
+var _view_of := {}
 var _adding := "Characters"  ## on the page Add: "Characters" or "Objects" (Panel Friends), "Yours" (Your Models), or "Here" for what is in the scene
 var _clones := ""  ## on the page Add: whose clones are shown, instead of everybody
 var _clone: Control  ## the page Clone, or the one that greets a new model (hello.gd): only one is open
@@ -57,6 +60,17 @@ var _undo: Button
 var _save: Button
 var _tray := ScrollContainer.new()
 var _list := VBoxContainer.new()
+var _lines := VBoxContainer.new()  ## the slim lines over them
+var _bar := Slim.Bar.new()
+var _pull := {Panel = 0.0, Page = 0.0}  ## so much more room have the choices than by themselves
+var _pull_from := 0.0
+var _pull_least := 0.0  ## as far as the bar goes
+var _pull_most := 0.0
+var _menu: Slim.Menu  ## what the three dots opened
+var _sort := {character = Sorts.ALL, thing = Sorts.ALL}  ## on the page Add: the quiet word that is chosen
+var _row_tall := 0.0  ## the room the faces have
+var _laying := false
+var _named := true  ## the faces have names under them
 var _toast := Label.new()
 var making := "Panel"  ## or "Page"
 var pages: Pages
@@ -77,9 +91,10 @@ var _words: TextEdit
 var _keys := 0.0
 var _busy := false
 var _tray_w := 300.0
-var _tray_all := Rect2()  ## the room of the choices, with the slider under them
-var _high := HBoxContainer.new()  ## Height, under the poses
-var _up := HSlider.new()
+var _tray_all := Rect2()  ## the room of the choices, with their slim lines
+var _high := PanelContainer.new()  ## Height, at the edge of the picture
+var _up := VSlider.new()
+var _high_left := false
 var _lifting := false  ## a finger is on it, and what was before is remembered
 var _lift_from := {}  ## the camera before somebody went up: {who, view, top, low, now}
 
@@ -128,15 +143,32 @@ func _ready() -> void:
 	stage.over.visible = false
 	stage.over.draw.connect(_draw_shape)
 	_tray.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_tray.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_RESERVE  # the cards are as wide with a scroll bar as without
 	_tray.scroll_deadzone = 10  # a tap that trembles is still a tap
 	add_child(_tray)
+	_lines.add_theme_constant_override("separation", 0)
+	add_child(_lines)
+	_bar.taken.connect(func() -> void: _pull_from = clampf(_pull[making], _pull_least, _pull_most))
+	_bar.pulled.connect(func(by: float) -> void:
+		_pull[making] = clampf(_pull_from + by, _pull_least, _pull_most)
+		_arrange())
+	_bar.tapped.connect(func() -> void:
+		_pull[making] = 0.0 if _pull[making] > 20 else _pull_most
+		_arrange())
 	_list.size_flags_horizontal = SIZE_EXPAND_FILL
 	_list.add_theme_constant_override("separation", 10)
-	_tray.add_child(_list)
+	var edge := MarginContainer.new()  # with the scroll bar's own room this is 10, see _put_choices
+	edge.size_flags_horizontal = SIZE_EXPAND_FILL
+	edge.add_theme_constant_override("margin_right", 10 - int(_tray.get_v_scroll_bar().get_combined_minimum_size().x))
+	edge.mouse_filter = MOUSE_FILTER_PASS
+	edge.add_child(_list)
+	_tray.add_child(edge)
 	_make_high()
+	stage.pinched_or_dragged.connect(_mark_view)
 	_row.add_theme_constant_override("h_separation", 0)
 	_row.add_theme_constant_override("v_separation", 0)
 	add_child(_row)
+	add_child(_bar)  # after the faces and the choices: it lies over their edges, for a thumb
 	var retry := _button("Get characters", func() -> void:
 		await web.look()
 		if not web.here():
@@ -224,7 +256,7 @@ func _arrange() -> void:
 	var r := _safe()
 	var typing := _keys > 0.0
 	upright = size.y > size.x and size.x < 600
-	for n: Control in [_rail, _undo, _save, _switch_back] + _switch.values():
+	for n: Control in [_rail, _undo, _save, _bar] + _switch.values():
 		n.visible = not typing
 	var paging := making == "Page"
 	var going := not paging and not _goes_to.is_empty()  # a frame's scene: back to its page, or into it
@@ -235,7 +267,7 @@ func _arrange() -> void:
 	_out.text = "Back, change nothing" if tall else "Back"
 	_where.visible = going and not typing and tall
 	_where.text = "Frame %d" % (_goes_to.get("frame", 0) + 1)
-	_save.text = "Save" if not going else "Put on page" if upright else "Put it on the page"
+	_save.text = "Save" if not going else "Put on page" if upright or not tall else "Put it on the page"
 	if stage.over.visible != going:
 		stage.over.visible = going
 		stage.redraw()
@@ -245,64 +277,80 @@ func _arrange() -> void:
 	stage.visible = not paging
 	pages.view.visible = paging
 	_row.visible = not typing and not paging
+	_bar.upright = upright
+	_named = upright or tall or stage.gate  # a phone on its side has room for the faces alone
 	if upright:
-		var y := r.position.y + 8
-		_put_switch(r.position.x + 12, y, 144, 44)
+		var y := r.position.y + 6
+		_put_switch(r.position.x + 12, y, 144, 42)
 		var gold := 124.0 if going else 76.0
-		_put(_out, r.position.x + 12, y, 76, 44)
-		_put(_undo, r.end.x - gold - 96, y, 76, 44)
-		_put(_save, r.end.x - gold - 12, y, gold, 44)
-		var foot := 0.0 if typing else 64.0
-		y += 0.0 if typing else 54.0
-		var row := 0.0 if typing or paging else _row_high(r.size.x - 24)
+		_put(_out, r.position.x + 12, y, 76, 42)
+		_put(_undo, r.end.x - gold - 96, y, 76, 42)
+		_put(_save, r.end.x - gold - 12, y, gold, 42)
+		var foot := 0.0 if typing else 60.0
+		y += 0.0 if typing else 50.0
+		var wide := r.size.x - 24
+		var row := 0.0 if typing or paging else _row_high(wide)
+		var most := wide * (Comic.HIGH if paging else 0.5 if stage.gate else 1.0)  # as high as the picture can be
+		var between := 4.0 + row + (4.0 if typing else 18.0)
+		var room := r.end.y - foot - y - between
+		var choices := _share(room - most, 106.0 if typing else 204.0, room - (230.0 if paging else 90.0 if stage.gate else 140.0), typing)
+		var high := maxf(room - choices, 80)
 		if paging:
-			var h := minf((r.size.x - 24) * Comic.HIGH, r.end.y - foot - y - 200)
-			_put(pages.view, r.get_center().x - h / Comic.HIGH / 2, y, h / Comic.HIGH, h)
-		var side := minf(r.size.x - 24, r.end.y - foot - y - (120.0 if typing else 226.0 + row))
-		side = maxf(side, 80)
-		if stage.gate:  # two panels wide
-			side = minf(side, (r.size.x - 24) * 0.5)
-		_put(stage, r.position.x + (r.size.x - side * (2 if stage.gate else 1)) * 0.5, y, side * (2 if stage.gate else 1), side)
-		if paging:
-			side = pages.view.size.y  # the choices start under the page
-		_put(_row, r.position.x + 12, y + side + 6, r.size.x - 24, row)
-		_put(_tray, r.position.x + 12, y + side + 10 + row, r.size.x - 24, maxf(40, r.end.y - foot - y - side - row - 14))
+			_put(pages.view, r.get_center().x - high / Comic.HIGH / 2, y, high / Comic.HIGH, high)
+		var k := 2.0 if stage.gate else 1.0  # two panels wide
+		if not paging:
+			_put(stage, r.get_center().x - high * k / 2, y, high * k, high)
+		_put(_row, r.position.x + 12, y + high + 4, wide, row)
+		_put(_bar, r.get_center().x - 70, y + high + 4 + row - 4, 140, 24)
+		_put_choices(Rect2(r.position.x + 12, y + high + between, wide, choices))
 		_put(_rail, 0, r.end.y - foot, size.x, size.y - r.end.y + foot)
 		var w := (r.size.x - 8) / tabs.size()
 		for i in tabs.size():
-			_put(_tabs[tabs[i]], r.position.x + 4 + w * i + 2, r.end.y - foot + 8, w - 4, 48)
+			_put(_tabs[tabs[i]], r.position.x + 4 + w * i + 2, r.end.y - foot + 7, w - 4, 46)
 	else:
 		var rail := 0.0 if typing else 104.0
-		var tray := clampf(r.size.x * 0.24, 230, 320)
-		var h := minf(52, (r.size.y - 16) / 7 - 6)
+		var tray := _share(0, clampf(r.size.x * 0.24, 240, 320), r.size.x * 0.5, typing)
+		var h := minf(52, (r.size.y - 16) / 6 - 6)
 		_put_switch(r.position.x + 4, r.position.y + 8, 96, h)
 		_put(_where, r.position.x + 4, r.position.y + 8, 96, h)
 		_put(_rail, 0, 0, r.position.x + rail, size.y)
 		for i in tabs.size():
 			_put(_tabs[tabs[i]], r.position.x + 8, r.position.y + 8 + (i + 1) * (h + 6), 88, h)
-		_put(_undo, r.position.x + 8, r.end.y - 8 - h, 88, h)
-		var mid := Rect2(r.position.x + rail + 10, r.position.y + 10, r.size.x - rail - tray - 32, r.size.y - 20)
+		var mid := Rect2(r.position.x + rail + 10, r.position.y + 10, r.size.x - rail - tray - 36, r.size.y - 20)
+		if not tall and stage.gate and mid.size.x < 38 * _cells():  # many: rather all on one line than names
+			_named = false
 		var s := mid.size
 		s.x = minf(s.x, s.y * 1.6)
 		s.y = minf(s.y, s.x * 1.25)
-		var under := 0.0 if typing or paging or tall or not stage.gate else _row_high(mid.size.x)  # a phone on its side: a gatefold leaves room under it for the faces, and the choices need theirs
+		var under := 0.0 if typing or paging or not stage.gate else _row_high(mid.size.x)  # a gatefold leaves room under it for the faces, and the choices need theirs
 		if stage.gate:
 			s = Vector2(2, 1) * minf(mid.size.y - under, mid.size.x * 0.5)
 		_put(stage, mid.position.x + (mid.size.x - s.x) * 0.5, mid.position.y + (mid.size.y - under - s.y) * 0.5, s.x, s.y)
 		var ph := minf(mid.size.y, mid.size.x * Comic.HIGH)
 		_put(pages.view, mid.get_center().x - ph / Comic.HIGH / 2, mid.get_center().y - ph / 2, ph / Comic.HIGH, ph)
-		var row := 0.0 if typing or paging or under > 0 else _row_high(tray)
+		var x := r.end.x - tray - 10
+		var row := 0.0 if typing or paging or under > 0 else _row_high(tray) + 4
 		if under > 0:
-			_put(_row, mid.position.x, mid.end.y - under + 4, mid.size.x, under)
+			_put(_row, mid.position.x, minf(stage.get_rect().end.y + 12, mid.end.y - under + 4), mid.size.x, under)
 		else:
-			_put(_row, r.end.x - tray - 10, r.position.y + 8, tray, row)
-		_put(_tray, r.end.x - tray - 10, r.position.y + 10 + row, tray, r.size.y - row - (20 if typing else 130 if going and tall else 78))
-		_put(_save, r.end.x - tray - 10, r.end.y - 60, tray, 50)
-		if tall:
-			_put(_out, r.end.x - tray - 10, r.end.y - 112, tray, 46)
-		else:
-			_put(_out, r.position.x + 8, r.position.y + 8, 88, h)
+			_put(_row, x, r.position.y + 8, tray, maxf(0, row - 4))
+		_put(_bar, x - 20, mid.get_center().y - 70, 24, 140)
+		var low := r.end.y - 8  # where the choices end
+		if not typing:
+			var aside := 76.0 if going else (tray - 8) / 2
+			_put(_undo, x, low - 46, aside, 46)
+			_put(_save, x + aside + 8, low - 46, tray - aside - 8, 46)
+			low -= 54
+			if tall:
+				_put(_out, x, low - 46, tray, 46)
+				low -= 54 if going else 0
+			else:
+				_put(_out, r.position.x + 8, r.position.y + 8, 88, h)
+		_put_choices(Rect2(x, r.position.y + 8 + row, tray, low - r.position.y - 8 - row))
+	_row_tall = _row_high(_row.size.x)
+	_laying = true
 	_faces()
+	_laying = false
 	var c := stage.get_rect().get_center()
 	var fresh := stage.hero == null and not _busy and not paging and _known().is_empty()
 	_open.get_node("Retry").visible = web.on
@@ -313,16 +361,35 @@ func _arrange() -> void:
 	_hello.size = Vector2.ZERO
 	_put(_hello, c.x - _hello.get_combined_minimum_size().x / 2, c.y - _hello.get_combined_minimum_size().y / 2, 0, 0)
 	_hello.visible = fresh and (web.here() or web.looking)
-	_show_high(true)
+	_show_high()
 	_place_toast()
 
 func _put(n: Control, x: float, y: float, w: float, h: float) -> void:
-	if n == _tray:
-		_tray_w = w
-		_tray_all = Rect2(x, y, w, h)
-		_columns()  # first: what is in it would keep it from getting narrower
 	n.position = Vector2(x, y)
 	n.size = Vector2(w, h)
+
+## How big the choices are: by themselves, and so much bigger or smaller as the bar was pulled. rest: what the picture leaves when it is as big as it can be.
+func _share(rest: float, own: float, most: float, typing: bool) -> float:
+	own = maxf(own, rest)
+	_pull_least = maxf(0.0 if not upright else -own, rest - own)
+	_pull_most = maxf(0.0, most - own)
+	return own if typing else own + clampf(_pull[making], _pull_least, _pull_most)
+
+## The choices: their lines, and what scrolls under them. Its bar for a mouse stands beside the cards, in the margin.
+func _put_choices(r: Rect2) -> void:
+	_tray_all = r
+	_tray_w = r.size.x + 10
+	_columns()  # first: what is in it would keep it from getting narrower
+	_fit_lines()
+
+func _fit_lines() -> void:
+	_lines.position = _tray_all.position
+	_lines.size = Vector2(_tray_all.size.x, 0)
+	var high := _lines.get_combined_minimum_size().y if _lines.get_child_count() > 0 else 0.0
+	_lines.size = Vector2(_tray_all.size.x, high)
+	high += 6 if high > 0 else 0
+	_tray.position = _tray_all.position + Vector2(0, high)
+	_tray.size = Vector2(_tray_w, maxf(40, _tray_all.size.y - high))
 
 func _put_switch(x: float, y: float, w: float, h: float) -> void:
 	_put(_switch_back, x, y, w, h)
@@ -395,13 +462,13 @@ func show_tab(t: String) -> void:
 		stage.redraw()
 	for n: String in _tabs:
 		(_tabs[n] as Button).set_pressed_no_signal(n == t)
-	for c in _list.get_children():
-		_list.remove_child(c)
-		c.queue_free()
+	for within: Control in [_lines, _list]:
+		for c in within.get_children():
+			within.remove_child(c)
+			c.queue_free()
 	_words = null
 	_map = null
-	if not (_lights_open and making == "Panel"):
-		stage.stop_trying()
+	stage.stop_trying()
 	if making == "Page":
 		pages.fill(t)
 	else:
@@ -411,40 +478,40 @@ func show_tab(t: String) -> void:
 		_head("Nobody is in this scene")
 		_list.add_child(_button("Add someone", show_tab.bind("Add")))
 		_note("Or save it as it is: a picture of the place alone.")
+		_columns()
+		_show_high()
+		_fit_lines()
 		return
 	if _removing and making == "Panel":  # the whole page is for that
 		_remove_some("place" if t == "Place" else "thing" if _adding == "Objects" else "character")
 	match t if making == "Panel" and not _removing else "":
 		"Place":
-			var rooms := GridContainer.new()
-			rooms.name = "Parts"
-			for n: String in ["Normal", "Gatefold"]:
-				var b := _button(n, set_gate.bind(n == "Gatefold"))
-				b.toggle_mode = true
-				b.set_pressed_no_signal((n == "Gatefold") == stage.gate)
-				rooms.add_child(b)
-			_list.add_child(rooms)
-			_list.add_child(_light_button())
+			var gate := Slim.button(self, "Gatefold", func() -> void: set_gate(not stage.gate), 68 if _tray_w < 300 else 0)
+			gate.name = "Wide"
+			gate.toggle_mode = true
+			gate.set_pressed_no_signal(stage.gate)
+			_lines.add_child(Slim.row([Slim.line(self, {Places = "Places", Light = "Light"}, "Light" if _lights_open else "Places", func(h: String) -> void:
+				_lights_open = h == "Light"
+				_tray.scroll_vertical = 0
+				show_tab("Place")), gate, Slim.dots(self, _rare)]))
 			if _lights_open:
 				_lights()
 			else:
-				_head("Pick a place")
 				_grid("place", ([Stage.ROOM] if stage.room else []) + Stage.PLACES.keys() + Mine.ours("place"), stage.place, set_place)
 				_more("place")
 				if Mine.of("place"):
 					_head("Your Models")
 					_grid("place", Mine.of("place"), stage.place, set_place)
-				_remove_button("place")
 		"Add":
 			var many := stage.people.size() + stage.things.size()
-			if _adding == "Here" and many == 0:
+			var first := many == 0 and _known().is_empty()  # the first start: somebody first
+			if _adding == "Here" and many == 0 or _adding == "Objects" and first:
 				_adding = "Characters"
-			var ours := _adding in ["Characters", "Objects"]
-			_parts("Parts", {Characters = "Panel Friends", Yours = "Your Models"}.merged({Here = "In scene (%d)" % many} if many > 0 else {}), "Characters" if ours else _adding)
-			if ours and (many > 0 or not _known().is_empty()):
-				_parts("Kinds", {Characters = "Characters", Objects = "Objects"}, _adding)
-			elif ours:
-				_adding = "Characters"  # the first start: somebody first
+			_lines.add_child(Slim.row([Slim.line(self, {Characters = "Characters"}.merged({} if first else {Objects = "Objects"}).merged({Yours = "Your Models"}), _adding, func(h: String) -> void:
+				_adding = h
+				_clones = ""
+				_tray.scroll_vertical = 0
+				show_tab("Add")), Slim.dots(self, _rare)]))
 			match _adding:
 				"Here": _everyone_here()
 				"Objects": _objects()
@@ -459,48 +526,33 @@ func show_tab(t: String) -> void:
 			if stage.people.is_empty() and stage.held < 0:
 				stage.held = 0
 				stage.redraw()
+			_map.size_flags_horizontal = SIZE_SHRINK_CENTER
 			_list.add_child(_map)
-			var g := GridContainer.new()
-			g.name = "Grid"
-			var sizes := [_button("Smaller", resize.bind(-1)), _button("Bigger", resize.bind(1))]
-			for b: Button in [_button("Turn left", turn.bind(-30.0)), _button("Turn right", turn.bind(30.0)), _button("Take out", _out_with_it)] + sizes:
-				b.size_flags_horizontal = SIZE_EXPAND_FILL
-				b.clip_text = true
-				g.add_child(b)
+			var all := [_round("Turn left", "Left", turn.bind(-30.0)), _round("Turn right", "Right", turn.bind(30.0)), _round("Smaller", "Smaller", resize.bind(-1)), _round("Bigger", "Bigger", resize.bind(1)), _round("Take out", "Take out", _out_with_it)]
+			var g := Slim.row(all, 0)
+			g.name = "Rounds"
 			_list.add_child(g)
 			var fit := func() -> void:  # only an object has sizes
 				for i in 2:
-					sizes[i].visible = stage.held >= 0
-					sizes[i].disabled = stage.held >= 0 and _other_size([-1, 1][i]) == stage.things[stage.held].size
+					all[2 + i].visible = stage.held >= 0
+					all[2 + i].disabled = stage.held >= 0 and _other_size([-1, 1][i]) == stage.things[stage.held].size
+					all[2 + i].modulate.a = 0.4 if all[2 + i].disabled else 1.0
 			_map.changed.connect(fit)
 			fit.call()
 			_note("From above. Drag a face%s to move it, or its arrow to turn it. The light part is what the camera sees." % (" or an object" if stage.things else ""))
 		"Pose":
 			_styles()
-			_head("Pick a pose")
-			_list.get_child(-1).name = "PoseHead"
 			_grid("pose", Array(stage.hero.poses()) if stage.hero else [], pose, set_pose)
 		"Face":
-			_head("Pick a face")
 			_grid("face", _moods(stage.hero).keys() if stage.hero else [], mood, set_face)
 		"Camera":
-			_head("Camera")
-			if stage.people.size() > 1:
-				_list.add_child(_button("Everyone", func() -> void: remember(); stage.everyone()))
-			var g := GridContainer.new()
-			g.name = "Grid"
-			for v: String in VIEWS:
-				var b := _button(v, set_view.bind(v))
-				b.size_flags_horizontal = SIZE_EXPAND_FILL
-				g.add_child(b)
-			_list.add_child(g)
+			_views()
 			_note("On the picture: drag to turn, pinch to zoom, two fingers to slide." if DisplayServer.is_touchscreen_available()
 				else "On the picture: drag to turn, wheel to zoom, right button to slide.")
 		"Words":
-			_head("What does %s say?" % (stage.hero.hero_name if stage.hero else "the hero"))
 			_words = TextEdit.new()
 			_words.text = stage.balloon.text
-			_words.placeholder_text = "Type here"
+			_words.placeholder_text = "What does %s say? Type here" % (stage.hero.hero_name if stage.hero else "the hero")
 			_words.custom_minimum_size.y = 84
 			_words.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
 			_words.focus_entered.connect(remember)
@@ -515,50 +567,53 @@ func show_tab(t: String) -> void:
 	_show_high()
 	for b: Button in _list.find_children("*", "Button", true, false):
 		b.mouse_filter = MOUSE_FILTER_PASS  # a thumb that starts on a button can still scroll
+	_fit_lines()
 
-## The slider under the poses: how high the chosen one is. It starts where the pose has them; a small mark shows where that is.
+## The slider at the edge of the picture, on the page Pose: how high the chosen one is. It starts where the pose has them; a small mark shows where that is.
 func _make_high() -> void:
+	_high.add_theme_stylebox_override("panel", _flat(Color(DARK, 0.62), 19, 4))
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 0)
 	var l := Label.new()
-	l.text = "Height"
-	l.add_theme_font_size_override("font_size", 16)
-	_high.add_theme_constant_override("separation", 12)
-	_high.add_child(l)
-	_up.size_flags_horizontal = SIZE_EXPAND_FILL
-	_up.size_flags_vertical = SIZE_FILL
+	l.text = "High"
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.add_theme_font_size_override("font_size", 12)
+	v.add_child(l)
+	_up.size_flags_vertical = SIZE_EXPAND_FILL
+	_up.size_flags_horizontal = SIZE_FILL
 	_up.max_value = Stage.HIGHEST
 	_up.step = 0.01
 	_up.scrollable = false
 	var dot := Hello._dot(GOLD)
 	for i in ["grabber", "grabber_highlight", "grabber_disabled"]:
 		_up.add_theme_icon_override(i, dot)
-	_up.add_theme_stylebox_override("slider", _flat(CARD, 5, 5))
+	_up.add_theme_stylebox_override("slider", _flat(Color(INK, 0.28), 4, 4))
 	for i in ["grabber_area", "grabber_area_highlight"]:
-		_up.add_theme_stylebox_override(i, _flat(GOLD, 5, 5))
+		_up.add_theme_stylebox_override(i, _flat(GOLD, 4, 4))
 	_up.draw.connect(func() -> void:
 		if _who():
 			var own := _who().hero.aloft()
 			if absf(_up.value - own) > 0.05:
-				_up.draw_circle(Vector2(15 + (_up.size.x - 30) * (own - _up.min_value) / (_up.max_value - _up.min_value), _up.size.y * 0.5), 3.5, INK if own < _up.value else DIM, true, -1, true))
+				_up.draw_circle(Vector2(_up.size.x * 0.5, _up.size.y - 15 - (_up.size.y - 30) * (own - _up.min_value) / (_up.max_value - _up.min_value)), 3.5, DARK if own < _up.value else INK, true, -1, true))
 	_up.drag_started.connect(func() -> void: _lifting = false)
 	_up.drag_ended.connect(func(_c: bool) -> void: _lifting = false; _show_high())  # the knob rests where they do: on a table, not in it
 	_up.value_changed.connect(set_high)
-	_high.add_child(_up)
+	v.add_child(_up)
+	_high.add_child(v)
 	add_child(_high)
 
 ## It is there for whoever isn't sitting or lying on something.
-func _show_high(placed := false) -> void:
+func _show_high() -> void:
 	var p := _who()
-	var there := making == "Panel" and tab == "Pose" and p != null and p.on == null and _keys <= 0.0
-	if there != _high.visible or placed:
-		_high.visible = there
-		_tray.size.y = _tray_all.size.y - (46 if there else 0)
-	var head := _list.get_node_or_null("PoseHead")
-	if head:  # a phone on its side: the cards need its room
-		head.visible = _tray_all.size.y >= 240
+	_high.visible = making == "Panel" and tab == "Pose" and p != null and p.on == null and _keys <= 0.0
 	if not _high.visible:
 		return
-	_high.position = Vector2(_tray_all.position.x, _tray_all.end.y - 42)
-	_high.size = Vector2(_tray_all.size.x - 10, 42)
+	var s := stage.get_rect()
+	_high.size = Vector2(38, minf(s.size.y - 12, 270))
+	if not _lifting:  # at the side where the chosen one isn't
+		var them := stage.hero_rect()
+		_high_left = them.end.x > s.size.x - 46 and them.position.x > 46
+	_high.position = Vector2(s.position.x + 6 if _high_left else s.end.x - 44, s.position.y + 6)
 	_up.min_value = 0.0
 	_up.set_value_no_signal(Stage.high_of(p))
 	_up.queue_redraw()
@@ -582,25 +637,75 @@ func set_high(v: float) -> void:
 	_lift_from.now = stage.view.duplicate()
 	_up.queue_redraw()
 
-## The buttons beside each other that pick what the page Add shows: {what: its name}.
-func _parts(name_: String, all: Dictionary, now: String) -> void:
-	var g := GridContainer.new()
-	g.name = name_
-	for h: String in all:
-		var b := _button(all[h], func() -> void: _adding = h; _removing = false; show_tab.call_deferred("Add"))
-		b.toggle_mode = true
-		b.set_pressed_no_signal(h == now)
-		b.clip_text = true
-		if name_ == "Kinds":  # the second row is quieter
-			b.set_meta("low", true)
-			for s in ["pressed", "hover_pressed"]:
-				b.add_theme_stylebox_override(s, _flat(INK, 22, 3))
-		g.add_child(b)
-	_list.add_child(g)
+## What the three dots open on the pages Add and Place: what one rarely needs.
+func _rare() -> Array:
+	var all := []
+	var kind := "place" if tab == "Place" else "thing" if _adding == "Objects" else "character"
+	var yours := tab == "Add" and _adding == "Yours"
+	if kind == "character" and _clonable():
+		all.append(["Clone someone", "", open_clone])
+	if not yours and web.waiting(kind):
+		all.append(["Get all", _mb_of(kind), web.want_all.bind(kind)])
+	if not yours and web.got(kind):
+		all.append(["Remove downloads", "", func() -> void:
+			_removing = true
+			_doomed = ""
+			_tray.scroll_vertical = 0
+			show_tab(tab)])
+	if yours:
+		all.append(["Open hero files", "", pick_hero])
+		all.append(["Import a folder", "", pick_folder])
+		var last := Import.last()
+		if not last.is_empty():
+			all.append(["Scan again", last.name, scan.bind(last.folder)])
+	var many := stage.people.size() + stage.things.size()
+	if many > 0:
+		all.append(["Who is in the scene", str(many), func() -> void:
+			if tab != "Add":
+				show_tab("Add")
+			_adding = "Here"
+			_tray.scroll_vertical = 0
+			show_tab("Add")])
+	all.append(["Saver Mode", "on" if Saver.on else "off", func() -> void:
+		if not _busy:
+			set_saver(not Saver.on)])
+	if many > 0:
+		all.append(["Start over", "", start_over])
+	return all
+
+func open_menu(items: Array, from: Rect2) -> void:
+	if is_instance_valid(_menu):
+		_menu.leave()
+	_menu = Slim.Menu.new(self, items, from)
+	_menu.tree_exiting.connect(func() -> void: _clone_shut = Time.get_ticks_msec())
+	add_child(_menu)
+
+func _mb_of(kind: String) -> String:
+	return Web.mb(web.waiting(kind).reduce(func(sum: float, p: Dictionary) -> float: return sum + p.size, 0.0))
+
+## What kind of character or object it is: one that is here, by its key.
+func _sort_of(kind: String, key: String) -> String:
+	var n := Mine.title(_body(key)) if key.begins_with("+") else _body(key)
+	return Sorts.of(kind, n, web.listed(n))
+
+## The quiet words: only those there is something for. Gives those of `here` that belong to the chosen word.
+func _sorted(kind: String, here: Array) -> Array:
+	var there := {}
+	for k: String in here:
+		there[_sort_of(kind, k)] = true
+	for p: Dictionary in web.waiting(kind):
+		there[Sorts.of(kind, p.name, p)] = true
+	var words := Sorts.words(kind).filter(func(w: String) -> bool: return there.has(w))
+	if not _sort[kind] in words or words.size() < 2:
+		_sort[kind] = Sorts.ALL
+	if words.size() > 1:
+		_lines.add_child(Slim.words(self, [Sorts.ALL] + words, _sort[kind], func(w: String) -> void:
+			_sort[kind] = w
+			_tray.scroll_vertical = 0
+			show_tab(tab)))
+	return here if _sort[kind] == Sorts.ALL else here.filter(func(k: String) -> bool: return _sort_of(kind, k) == _sort[kind])
 
 func _bring_in() -> void:
-	if stage.people.is_empty():
-		_head("Who comes in?")
 	var full := _is_full()
 	if _clones != "" and Paint.clones_of(_clones).is_empty():
 		_clones = ""
@@ -608,6 +713,8 @@ func _bring_in() -> void:
 		_clones_here(full)
 		return
 	if _known().is_empty() and not web.waiting("character").is_empty():
+		if not _own_files:
+			_sorted("character", [])
 		var first := GridContainer.new()
 		first.name = "Files"
 		for b: Button in [_get_all("character"), _button("I have files", func() -> void: _own_files = not _own_files; show_tab.call_deferred("Add"))]:
@@ -619,18 +726,13 @@ func _bring_in() -> void:
 			return
 	if _known().is_empty():
 		_file_buttons("Files" if web.waiting("character").is_empty() else "Files2")
-	var friends := _friends()
+	var friends := _sorted("character", _friends())
 	if friends:  # everybody opened once stays here to pick from, also when the panel is full
-		if _clonable():
-			var clone := _button("Clone", open_clone)
-			clone.name = "Clone"
-			_list.add_child(clone)
 		_people(friends, full)
 	if _known().is_empty():
 		_far("character")
 	else:
 		_more("character", "More to get" if friends else "To get")
-		_remove_button("character")
 
 ## Says so when nobody else fits in, with the way to more room.
 func _is_full() -> bool:
@@ -677,19 +779,19 @@ func _file_buttons(name_: String) -> void:
 func _yours() -> void:
 	var g := GridContainer.new()
 	g.name = "Files"
-	for new: Button in [_button("Paste one", paste), _button("Bring one in", pick_model)]:
-		for s in [["normal", BACK], ["hover", CARD]]:
-			var box := _flat(s[1])
-			box.border_color = GOLD
-			box.set_border_width_all(2)
-			new.add_theme_stylebox_override(s[0], box)
-		new.add_theme_color_override("font_color", GOLD)
+	var short := _tray_w < 300
+	for new: Button in [_button("Paste" if short else "Paste one", paste), _button("Bring in" if short else "Bring one in", pick_model), _button("How to", how_to)]:
+		if new.text != "How to":
+			for s in [["normal", BACK], ["hover", CARD]]:
+				var box := _flat(s[1])
+				box.border_color = GOLD
+				box.set_border_width_all(2)
+				new.add_theme_stylebox_override(s[0], box)
+			new.add_theme_color_override("font_color", GOLD)
 		new.clip_text = true
+		new.resized.connect(Slim.shrink.bind(new, 15, 14.0))
 		g.add_child(new)
 	_list.add_child(g)
-	var how := _button("How to make one", how_to)
-	how.name = "How"
-	_list.add_child(how)
 	if _clones != "" and Paint.clones_of(_clones).is_empty():
 		_clones = ""
 	if _clones != "":
@@ -697,7 +799,7 @@ func _yours() -> void:
 		return
 	var people := Mine.of("character") + _files_only()
 	if people.is_empty() and Mine.none():
-		_note("Your own characters, objects and places. Let an AI chat make one, or bring in a .glb file from any 3D program, or a zip of them. They stay on this device.")
+		_note("Your own characters, objects and places. Let an AI chat make one (tap How to), or bring in a .glb file from any 3D program, or a zip of them. They stay on this device.")
 	if people:
 		_head("Characters")
 		var full := _is_full()
@@ -718,12 +820,6 @@ func _yours() -> void:
 			for i in grid.get_child_count():
 				if Mine.has(grid.get_meta("keys")[i]):
 					_pencil(grid.get_child(i), grid.get_meta("keys")[i])
-	if _files_only() and _friends().is_empty():  # else it's with Panel Friends
-		var clone := _button("Clone", open_clone)
-		clone.name = "Clone"
-		_list.add_child(clone)
-	_head("Files of Panel Friends")
-	_file_buttons("Files2")
 
 ## The small pencil on the card of somebody's own model: its name, its size, or away with it.
 func _pencil(card: Button, key: String) -> void:
@@ -747,23 +843,19 @@ func _pencil(card: Button, key: String) -> void:
 
 ## What else there is on the app's page: "character", "thing" or "place".
 func _more(kind: String, head := "More to get") -> void:
-	if web.waiting(kind).is_empty():
+	var some := _waiting(kind)
+	if some.is_empty():
 		return
-	_head(head)
-	_list.add_child(_get_all(kind))
+	var all := Slim.button(self, "Get all, %s" % Web.mb(some.reduce(func(sum: float, p: Dictionary) -> float: return sum + p.size, 0.0)), func() -> void:
+		for p: Dictionary in some:
+			web.want(p.name, false))
+	all.name = "All"
+	_list.add_child(Slim.row([Slim.title(self, head), all]))
 	_far(kind)
 
-## At the end of a page with something from the app's page on it.
-func _remove_button(kind: String) -> void:
-	if web.got(kind).is_empty():
-		return
-	var b := _button("Remove downloads", func() -> void:
-		_removing = true
-		_doomed = ""
-		_tray.scroll_vertical = 0
-		show_tab.call_deferred(tab))
-	b.name = "Remove"
-	_list.add_child(b)
+## What can be had of the word that is chosen over the cards.
+func _waiting(kind: String) -> Array:
+	return web.waiting(kind).filter(func(p: Dictionary) -> bool: return _sort.get(kind, Sorts.ALL) in [Sorts.ALL, Sorts.of(kind, p.name, p)])
 
 ## The same page, only with what can be removed: a tap asks, the next one does it.
 func _remove_some(kind: String) -> void:
@@ -772,8 +864,8 @@ func _remove_some(kind: String) -> void:
 		_tray.scroll_vertical = 0
 		show_tab.call_deferred(tab), true)
 	back.name = "Done"
-	_list.add_child(back)
-	_note("Tap what to remove. You can get it again later.")
+	back.custom_minimum_size = Vector2(84, Slim.HIGH)
+	_lines.add_child(Slim.row([Slim.title(self, "Tap what to remove"), back]))
 	var g := GridContainer.new()
 	g.name = "Gone"
 	for p: Dictionary in web.got(kind):
@@ -799,6 +891,7 @@ func _remove_some(kind: String) -> void:
 		b.add_child(x)
 		g.add_child(b)
 	_list.add_child(g)
+	_note("You can get it again later.")
 
 ## Something from the app's page leaves this device, and the scene; it can be had again. A clone waits for its hero to come back.
 func throw_out(p: Dictionary) -> void:
@@ -835,8 +928,7 @@ func throw_out(p: Dictionary) -> void:
 	tell("%s is removed." % p.name)
 
 func _get_all(kind: String) -> Button:
-	var all := web.waiting(kind)
-	var b := _button("Get all (%s)" % Web.mb(all.reduce(func(sum: float, p: Dictionary) -> float: return sum + p.size, 0.0)), web.want_all.bind(kind), true)
+	var b := _button("Get all (%s)" % _mb_of(kind), web.want_all.bind(kind), true)
 	b.name = "All"
 	return b
 
@@ -845,11 +937,12 @@ func _objects() -> void:
 	var full := stage.things.size() >= Stage.MOST_THINGS
 	if full:
 		_note("The scene is full: %d objects are the most. Take one out first." % Stage.MOST_THINGS)
-	var g := _grid("thing", Array(Thing.KINDS) + Mine.ours("thing"), "", add_thing)
-	if full:
-		_gray(g)
+	var some := _sorted("thing", Array(Thing.KINDS) + Mine.ours("thing"))
+	if some:
+		var g := _grid("thing", some, "", add_thing)
+		if full:
+			_gray(g)
 	_more("thing")
-	_remove_button("thing")
 
 func add_thing(kind: String) -> void:
 	if _busy or stage.things.size() >= Stage.MOST_THINGS:
@@ -895,13 +988,13 @@ func take_thing(i := stage.held) -> void:
 
 ## Who, or what, can be had from the internet: gray, with the size. A tap gets them, and they walk in; a place opens.
 func _far(kind: String) -> void:
-	if not web.waiting(kind).is_empty():
-		_list.add_child(far_cards(kind, web.want))
+	if not _waiting(kind).is_empty():
+		_list.add_child(far_cards(_waiting(kind), web.want))
 
-func far_cards(kind: String, get_it: Callable) -> GridContainer:
+func far_cards(those: Array, get_it: Callable) -> GridContainer:
 	var g := GridContainer.new()
 	g.name = "Far"
-	for p: Dictionary in web.waiting(kind):
+	for p: Dictionary in those:
 		var b := _button(p.name, func() -> void: get_it.call(p.name))
 		b.expand_icon = true
 		b.icon = web.faces[p.name][1]
@@ -918,7 +1011,7 @@ func far_cards(kind: String, get_it: Callable) -> GridContainer:
 		over.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
 		over.add_to_group("far")
 		over.draw.connect(func() -> void:
-			var bottom := over.size.y - (50 if "\n" in b.text else 34)  # a long name has two lines
+			var bottom := over.size.x - 5.0  # of its picture
 			b.icon = web.faces[p.name][0 if web.now == p.name else 1]
 			if web.now == p.name:
 				over.draw_style_box(_flat(DARK, 5, 0), Rect2(12, bottom - 12, over.size.x - 24, 10))
@@ -926,9 +1019,11 @@ func far_cards(kind: String, get_it: Callable) -> GridContainer:
 				return
 			var t: String = "Waiting" if p.name in web.queue else ("New, " if web.newer(p) else "") + Web.mb(p.size)
 			var f := over.get_theme_default_font()
-			var w := f.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x + 16
-			over.draw_style_box(_flat(GOLD, 11, 0), Rect2(over.size.x - w - 8, bottom - 22, w, 22))
-			over.draw_string(f, Vector2(over.size.x - w, bottom - 7), t, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, DARK))
+			var s := 12 if over.size.x >= 100 else 11
+			var w := f.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, s).x + 12
+			var high := s + 5.0
+			over.draw_style_box(_flat(GOLD, int(high / 2), 0), Rect2(over.size.x - w - 6, bottom - high - 1, w, high))
+			over.draw_string(f, Vector2(over.size.x - w, bottom - 6), t, HORIZONTAL_ALIGNMENT_LEFT, -1, s, DARK))
 		b.add_child(over)
 		g.add_child(b)
 	return g
@@ -1057,6 +1152,7 @@ func cloned(key: String, gone := false) -> void:
 func _everyone_here() -> void:
 	var people := stage.people.size()
 	var names := _names() + _thing_names()
+	_head("In the scene")
 	_list.add_child(_saver_button())
 	for i in names.size():
 		var line := PanelContainer.new()
@@ -1127,39 +1223,7 @@ func set_saver(on: bool) -> void:
 	show_tab(tab)
 	tell("Saver Mode is on: all characters are light." if on else "Saver Mode is off: %s." % ("all characters are full again" if stage.people.size() <= Stage.MOST else "the first six are full again"), 4)
 
-## The drop-down for the light, shut: the scene as it is, and its light's name.
-func _light_button() -> Button:
-	var b := _button("", func() -> void: _lights_open = not _lights_open; show_tab.call_deferred("Place"))
-	b.name = "Light"
-	b.custom_minimum_size.y = 62
-	for s in [["normal", CARD], ["hover", CARD.lightened(0.12)], ["pressed", CARD.lightened(0.12)]]:
-		b.add_theme_stylebox_override(s[0], _flat(s[1], 16))
-	var up := _lights_open
-	b.draw.connect(func() -> void:
-		var tex := stage.vp.get_texture()
-		var from := tex.get_size()
-		var part := Vector2(minf(from.x, from.y * 1.35), minf(from.y, from.x / 1.35))
-		b.draw_texture_rect_region(tex, Rect2(8, 8, 62, 46), Rect2((from - part) / 2, part))
-		var x := b.size.x - 26
-		var y := b.size.y / 2
-		var s := -1.0 if up else 1.0
-		b.draw_colored_polygon(PackedVector2Array([Vector2(x - 9, y - 5 * s), Vector2(x + 9, y - 5 * s), Vector2(x, y + 6 * s)]), GOLD))
-	for w in [["Light", 13, DIM, 8, 28], [stage.lit, 16, INK, 27, 52]]:
-		var l := Label.new()
-		l.text = w[0]
-		l.clip_text = true
-		l.add_theme_font_size_override("font_size", w[1])
-		l.add_theme_color_override("font_color", w[2])
-		l.mouse_filter = MOUSE_FILTER_IGNORE
-		b.add_child(l)
-		l.set_anchors_and_offsets_preset(PRESET_TOP_WIDE)
-		l.offset_left = 80
-		l.offset_right = -44
-		l.offset_top = w[3]
-		l.offset_bottom = w[4]
-	return b
-
-## And open: this very scene in every light.
+## On the page Place, the word Light: this very scene in every light.
 func _lights() -> void:
 	var now := state()
 	now.erase("light")
@@ -1182,6 +1246,79 @@ func _sky_card(n: String) -> Texture2D:
 	var i := Image.create(288, 208, false, Image.FORMAT_RGB8)
 	i.fill(stage.sky_of(n))
 	return ImageTexture.create_from_image(i)
+
+## The page Camera: this scene from everywhere, small. Nobody is looked for in an empty place.
+func _views() -> void:
+	var views := {}
+	if stage.hero:
+		views["Everyone"] = stage.view_of_everyone()
+	for v: String in VIEWS:
+		views[v] = stage.held_in(view_to(v))
+	var now := state()
+	now.erase("view")
+	now.who = stage.chosen
+	now.shape = stage.size.x / maxf(stage.size.y, 1)
+	if now != _view_of:
+		_view_of = now
+		_view_pics.clear()
+	var g := _grid("view", views.keys(), "", set_view)
+	for b: Button in g.get_children():
+		b.set_meta("high", clampf(stage.size.y / maxf(stage.size.x, 1), 0.5, 1.0))
+	g.set_meta("views", views)
+	_mark_view()
+	var left := {}
+	for v: String in views:
+		if not _view_pics.has(v):
+			left[v] = views[v]
+	stage.try_views(left, func(n: String, pic: Texture2D) -> void:
+		_view_pics[n] = pic
+		if is_instance_valid(g):
+			(g.get_child(views.keys().find(n)) as Button).icon = pic)
+
+## The view that is on is gold, until somebody turns the camera by hand.
+func _mark_view() -> void:
+	var g := _list.get_node_or_null("Grid")
+	if tab != "Camera" or g == null or not g.has_meta("views"):
+		return
+	var done := false
+	var views: Dictionary = g.get_meta("views")
+	for i in views.size():
+		var on: bool = not done and Stage.same_view(views.values()[i], stage.view)
+		done = done or on
+		(g.get_child(i) as Button).set_pressed_no_signal(on)
+
+## A round button with a sign, its name below it.
+func _round(what: String, name_: String, do: Callable) -> Button:
+	var b := Button.new()
+	b.focus_mode = FOCUS_NONE
+	b.tooltip_text = what
+	b.custom_minimum_size = Vector2(44, 62)
+	b.size_flags_horizontal = SIZE_EXPAND_FILL
+	for s in ["normal", "hover", "pressed", "hover_pressed", "disabled", "focus"]:
+		b.add_theme_stylebox_override(s, StyleBoxEmpty.new())
+	b.pressed.connect(do)
+	b.draw.connect(func() -> void:
+		var m := Vector2(b.size.x / 2, 22)
+		b.draw_circle(m, 20, CARD.lightened(0.14) if b.is_pressed() else CARD, true, -1, true)
+		match what:
+			"Turn left", "Turn right":
+				var k := -1.0 if what == "Turn left" else 1.0
+				b.draw_arc(m, 8.5, -PI / 2 - k * 0.1, -PI / 2 - k * 4.9, 24, INK, 2.5, true)
+				var tip := m + Vector2(0, -8.5)
+				b.draw_colored_polygon(PackedVector2Array([tip + Vector2(k * 7, 0), tip + Vector2(-k * 1.5, -5.5), tip + Vector2(-k * 1.5, 5.5)]), INK)
+			"Take out":
+				for d: Vector2 in [Vector2(6.5, 6.5), Vector2(6.5, -6.5)]:
+					b.draw_line(m - d, m + d, INK, 2.5, true)
+			_:
+				b.draw_line(m - Vector2(8, 0), m + Vector2(8, 0), INK, 2.5, true)
+				if what == "Bigger":
+					b.draw_line(m - Vector2(0, 8), m + Vector2(0, 8), INK, 2.5, true)
+		var f := b.get_theme_default_font()
+		var s := 12
+		while s > 9 and f.get_string_size(name_, HORIZONTAL_ALIGNMENT_LEFT, -1, s).x > b.size.x:
+			s -= 1
+		b.draw_string(f, Vector2(0, 57), name_, HORIZONTAL_ALIGNMENT_CENTER, b.size.x, s, INK))
+	return b
 
 func _head(t: String) -> void:
 	var l := Label.new()
@@ -1206,7 +1343,7 @@ func _grid(kind: String, names: Array, now: String, do: Callable) -> GridContain
 	g.set_meta("keys", names)
 	for n: String in names:
 		var b := picture_card(Mine.title(n) if n.begins_with("+") else n.capitalize() if kind in ["pose", "thing"] else _title(n) if kind == "who" else n,
-			stage.card_of(n) if kind == "place" else _face_of(n) if kind == "who" else Thing.picture(n) if kind == "thing" else _light_pics.get(n, _sky_card(n)) if kind == "light" else small.get(kind + ":" + n))
+			stage.card_of(n) if kind == "place" else _face_of(n) if kind == "who" else Thing.picture(n) if kind == "thing" else _light_pics.get(n, _sky_card(n)) if kind == "light" else _view_pics.get(n, _sky_card(stage.lit)) if kind == "view" else small.get(kind + ":" + n))
 		b.pressed.connect(do.bind(n))
 		b.toggle_mode = true
 		b.set_pressed_no_signal(n == now)
@@ -1229,39 +1366,24 @@ func picture_card(t: String, pic: Texture2D) -> Button:
 	return b
 
 func _columns() -> void:
-	if _map:
-		_map.custom_minimum_size = Vector2(_tray_w - 10, ceilf(_tray_w * _map.high))
+	if _map:  # as wide as leaves its buttons in sight
+		var w := clampf((_tray_all.size.y - 76) / _map.high, minf(200, _tray_w - 10), _tray_w - 10)
+		_map.custom_minimum_size = Vector2(w, ceilf(w * _map.high))
 	for g in _list.get_children():
 		if g is GridContainer and g.get_child_count() > 0:
 			_columns_of(g)
 
+## Cards of about a thumb's width, more beside each other where there is more room; a tablet has larger ones.
 func _columns_of(g: GridContainer) -> void:
 	var pictures := g.get_child(0).has_meta("picture")
-	if pictures:
-		g.columns = 3 if upright or _tray_w >= 280 else 2
-	elif g.name in ["Styles", "Parts", "Kinds"]:
-		g.columns = g.get_child_count()
-	elif String(g.name).begins_with("Files"):
-		g.columns = 2 if _tray_w >= 280 else 1
-	elif _map:
-		g.columns = 3 if _tray_w >= 280 else 2
-	else:
-		g.columns = 2 if _tray_w >= 230 else 1
-	var tight := g.name in ["Styles", "Parts"] and _tray_w < (300 if g.name == "Styles" else 340)  # three names beside each other on a narrow page
-	var gap := 4 if tight else 8
-	var w := floorf((_tray_w - 10 - (g.columns - 1) * gap) / g.columns)
+	var gap := 6 if pictures else 8
+	var all := _tray_w - 10
+	g.columns = maxi(2, int((all + gap) / ((72 if size.y < 500 or upright else 78) + gap))) if pictures else mini(g.get_child_count(), 3) if g.name == "Files" else 2
+	var w := floorf((all - (g.columns - 1) * gap) / g.columns)
 	g.add_theme_constant_override("h_separation", gap)
-	g.add_theme_constant_override("v_separation", 8)
+	g.add_theme_constant_override("v_separation", gap)
 	for b: Button in g.get_children():
-		b.custom_minimum_size = Vector2(w, w * b.get_meta("high", 1.0) + 22 + fit_name(b, w - 10, 15) if pictures else 40.0 if b.has_meta("low") else 48.0)
-		if tight:
-			b.add_theme_font_size_override("font_size", 13)
-			if g.name == "Parts":  # "Panel Friends" on two lines
-				b.clip_text = false
-				b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-				b.add_theme_constant_override("line_spacing", -3)
-			for n in ["normal", "hover", "pressed", "hover_pressed"]:
-				b.add_theme_stylebox_override(n, _flat(GOLD if "pressed" in n else CARD, 22, 3))
+		b.custom_minimum_size = Vector2(w, w * b.get_meta("high", 1.0) + 18 + fit_name(b, w - 11, 13 if w < 90 else 14) if pictures else 42.0)
 
 ## A long name under a card's picture gets a little smaller, then two lines. Gives how much higher that makes the card.
 static func fit_name(b: Button, wide: float, high: int) -> float:
@@ -1272,6 +1394,8 @@ static func fit_name(b: Button, wide: float, high: int) -> float:
 	while size_ > high - 3 and as_wide.call(t, size_) > wide:
 		size_ -= 1
 	var two: bool = as_wide.call(t, size_) > wide and " " in t
+	while not two and size_ > 9 and as_wide.call(t, size_) > wide:  # one long word: "Dragonborn"
+		size_ -= 1
 	if two:
 		var best := -1
 		for i in t.length():
@@ -1292,11 +1416,19 @@ func _who() -> Stage.Person:
 
 const CELL := Vector2(56, 64)
 
+## Everybody on one line: with many they stand closer, and only then there is a second one.
+func _cell_size(wide: float) -> Vector2:
+	return Vector2(clampf(floorf(wide / _cells()), minf(38.0 if _named else 34.0, floorf(wide / 5)), CELL.x), CELL.y if _named else 44.0)
+
 func _row_high(wide: float) -> float:
 	if stage.people.is_empty() and _known().is_empty() and not web.here():
 		return 0.0
-	var on_a_line := maxi(1, int(wide / minf(CELL.x, wide / 5)))  # five to a line in the narrowest tray
-	return ceilf((stage.people.size() + (3.0 if stage.things else 2.0)) / on_a_line) * CELL.y
+	var c := _cell_size(wide)
+	return ceilf(_cells() / floorf(wide / c.x)) * c.y
+
+## Everybody, an object in hand, Add and Move.
+func _cells() -> int:
+	return stage.people.size() + (1 if stage.held >= 0 else 0) + 2
 
 func _names() -> Array[String]:
 	var all: Array[String] = []
@@ -1328,6 +1460,9 @@ func _way_out(cell: Button, out: Callable) -> void:
 
 ## Everyone's face, Add and Move, always in sight.
 func _faces() -> void:
+	if _row.visible and _row.size.x > 40 and not _laying and not is_equal_approx(_row_high(_row.size.x), _row_tall):  # an object in hand can need a second line
+		_arrange()
+		return
 	for c in _row.get_children():
 		_row.remove_child(c)
 		c.queue_free()
@@ -1348,22 +1483,25 @@ func _cell(t: String, pic: Texture2D, on: bool, do: Callable) -> void:
 	var b := Button.new()
 	b.focus_mode = FOCUS_NONE
 	b.tooltip_text = t
-	b.custom_minimum_size = Vector2(minf(CELL.x, floorf(_row.size.x / 5)) if _row.size.x > 40 else CELL.x, CELL.y)
+	b.custom_minimum_size = _cell_size(_row.size.x) if _row.size.x > 40 else CELL
 	for s in ["normal", "hover", "pressed", "hover_pressed", "focus"]:
 		b.add_theme_stylebox_override(s, StyleBoxEmpty.new())
 	b.pressed.connect(func() -> void: do.call_deferred())
 	b.draw.connect(func() -> void:
-		var mid := Vector2(b.size.x * 0.5, 24)
+		var mid := Vector2(b.size.x * 0.5, 24 if _named else 22)
+		var r := minf(19, b.size.x * 0.5 - 1)
 		var ink := GOLD if on else INK
 		if t in ["Add", "Move"] and pic == null:
-			b.draw_circle(mid, 19, GOLD if on else CARD, true, -1, true)
+			b.draw_circle(mid, r, GOLD if on else CARD, true, -1, true)
 			var c := DARK if on else INK
 			for d: Vector2 in [Vector2.LEFT, Vector2.RIGHT, Vector2.UP, Vector2.DOWN]:
 				b.draw_line(mid, mid + d * (9 if t == "Add" else 10), c, 2.5, true)
 				if t == "Move":
 					b.draw_colored_polygon(PackedVector2Array([mid + d * 14, mid + d * 8 + d.orthogonal() * 4.5, mid + d * 8 - d.orthogonal() * 4.5]), c)
 		else:
-			StageMap.draw_portrait(b, pic, mid, 19, GOLD if on else CARD)
+			StageMap.draw_portrait(b, pic, mid, r, GOLD if on else CARD)
+		if not _named:
+			return
 		var f := b.get_theme_default_font()
 		var high := 12 if b.size.x >= 54 else 11
 		while high > 9 and f.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, high).x > b.size.x - 2:  # "Barbarian" is a little wider than a face
@@ -1484,18 +1622,15 @@ static func _still_here(people: Array) -> Array:
 func _styles() -> void:
 	if stage.hero == null or stage.hero.small or stage.hero.beast or stage.hero.guest:
 		return
-	var g := GridContainer.new()
+	var all := {}
+	for s: int in STYLES:
+		all[str(s)] = STYLES[s]
+	var g := Slim.line(self, all, str(_style_of(_who().key)), func(s: String) -> void: set_style(int(s)))
 	g.name = "Styles"
 	for s: int in STYLES:
-		var b := _button(STYLES[s], set_style.bind(s))
-		b.toggle_mode = true
-		b.set_pressed_no_signal(s == _style_of(_who().key))
-		b.clip_text = true
-		b.add_theme_font_size_override("font_size", 15)
 		if not _has(_file(_base(_who().key), s)):
-			b.modulate.a = 0.4  # still answers a tap: it says what is missing
-		g.add_child(b)
-	_list.add_child(g)
+			g.get_child(STYLES.keys().find(s)).modulate.a = 0.4  # still answers a tap: it says what is missing
+	_lines.add_child(g)
 
 ## Another body, the same person: pose, face, spot, turn and words stay.
 func set_style(s: int) -> void:
@@ -1701,7 +1836,9 @@ func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_GO_BACK_REQUEST:  # Android's Back: shuts the question, or else the app
 		if Time.get_ticks_msec() - _went_back < 400 or Engine.get_process_frames() - _back_frame < 4:
 			return  # Godot tells of one press twice, some 10 ms apart (seen on the emulator): the second would shut the app
-		if is_instance_valid(_import):
+		if is_instance_valid(_menu):
+			_menu.leave()
+		elif is_instance_valid(_import):
 			_import.leave()
 		elif is_instance_valid(_clone):
 			_clone.leave()
@@ -1980,11 +2117,18 @@ func set_face(f: String) -> void:
 
 func set_view(v: String) -> void:
 	remember()
+	if v == "Everyone":
+		stage.everyone()
+	else:
+		stage.look(view_to(v))
+	_mark_view()
+
+func view_to(v: String) -> Dictionary:
 	var a: Array = VIEWS[v]
 	var at: Vector2 = _who().spot if _who() else Vector2.ZERO  # the chosen one in the middle
 	var k := _who().hero.height / 1.08 if _who() else 1.0
 	var near := 0.42 if _who() and _who().hero.small else 1.0
-	stage.look({side = a[0], up = a[1], far = a[2] * near, at = Vector3(at.x + a[3] * near, a[4] * k + (0.08 if near < 1 else 0.0) + (_who().lift if _who() else 0.0), at.y)})
+	return {side = a[0], up = a[1], far = a[2] * near, at = Vector3(at.x + a[3] * near, a[4] * k + (0.08 if near < 1 else 0.0) + (_who().lift if _who() else 0.0), at.y)}
 
 func _dress() -> void:
 	if stage.hero:

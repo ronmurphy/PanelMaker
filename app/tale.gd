@@ -739,7 +739,7 @@ func _sign(on: CanvasItem, what: String, c: Vector2, r: float) -> void:
 func _lay(want: String, chosen: Array) -> void:
 	var many := maxi(1, chosen.size())
 	if want == "":
-		var fits: Array = Comic.LAYOUTS.keys().filter(func(n: String) -> bool: return Comic.LAYOUTS[n].size() + 1 == many)
+		var fits: Array = Comic.for_many(many)
 		want = fits[(fits.find(view.page.layout) + 1) % fits.size()]
 	view.page.layout = want
 	view.page.cuts = Comic.LAYOUTS[want].duplicate(true)
@@ -771,7 +771,7 @@ func make() -> void:
 				_open_sheet(k)
 			var some := now.slice(from, from + (now.size() - from + many - k - 1) / (many - k))
 			from += some.size()
-			var fits: Array = Comic.LAYOUTS.keys().filter(func(n: String) -> bool: return Comic.LAYOUTS[n].size() + 1 == some.size())
+			var fits: Array = Comic.for_many(some.size())
 			var first := fits.find({1: "One", 2: "Two", 3: "Three", 4: "Manga", 5: "Action", 6: "Six"}[some.size()])
 			_lay(fits[(first + k) % fits.size()], some)  # two pages after each other look different
 		_stow()

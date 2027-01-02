@@ -139,6 +139,13 @@ func _note() -> void:
 	if g:
 		g.store_var(_got)
 
+## What the lists say of this name; {} when nothing.
+func listed(who: String) -> Dictionary:
+	for p: Dictionary in people + extras:
+		if p.name == who:
+			return p
+	return {}
+
 func _one(who: String) -> Dictionary:
 	return (people + extras).filter(func(p: Dictionary) -> bool: return p.name == who)[0]
 

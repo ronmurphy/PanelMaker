@@ -2,7 +2,7 @@ class_name Saver
 extends Import
 ## Saver Mode: every character is light (Hero.lighten), for a phone or tablet with little memory. Off, only the seventh and later in a gatefold are.
 ## It belongs to the device, not to a panel, and Undo leaves it alone. The very first start looks how much memory there is: with little it is on, and
-## this card says so. After that it is only the user's: the switch on Add, In scene.
+## this card says so. After that it is only the user's: the switch behind the three dots on Add.
 
 const KEPT := "user://saver.dat"  ## {on, told}; none yet: the first look is still to come
 const LITTLE := 4.7  ## GB. What is sold as 4 GB tells the app 3.6 to 3.9, 6 GB more than 5
@@ -47,7 +47,7 @@ func ask() -> void:
 	step = "asking"
 	_clear("Saver Mode is on")
 	_small("This device has about %d GB of memory, so the characters are made a little lighter. That saves memory, and they look almost the same." % ceili(gb) if gb > 0 else "The characters are made a little lighter. That saves memory, and they look almost the same.")
-	_small("You can switch it whenever you like: Add, then In scene.")
+	_small("You can switch it whenever you like: Add, then the three dots.")
 	_choice("Good", leave, true)
 	_choice("Turn it off", off)
 	place()

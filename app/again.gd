@@ -131,7 +131,7 @@ func _fill() -> void:
 		_places(where, Mine.of("place"))
 	if not desk.web.waiting("place").is_empty():
 		where.add_child(_line_of("More to get"))
-		var g: GridContainer = desk.far_cards("place", _fetch)
+		var g: GridContainer = desk.far_cards(desk.web.waiting("place"), _fetch)
 		g.add_theme_constant_override("h_separation", 8)
 		g.add_theme_constant_override("v_separation", 8)
 		where.add_child(g)

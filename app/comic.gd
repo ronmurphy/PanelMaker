@@ -28,6 +28,9 @@ static func down(of: int, top: float, bottom := -1.0) -> Array:
 	return [of, 0, top, 2, 1.0 - (bottom if bottom >= 0.0 else top)]
 
 static var LAYOUTS := {
+	"Gatefold": [across(0, 0.354), across(1, 0.5), down(1, 0.5)],  # its wide frame is twice as wide as high, like a gatefold: all of it is seen
+	"Two gatefolds": [across(0, 0.354), across(1, 0.452), down(1, 0.5)],
+	"Gatefold and six": [across(0, 0.354), across(1, 0.5), down(1, 0.3333), down(2, 0.5), down(4, 0.3333), down(5, 0.5)],
 	"One": [], "Two": [across(0, 0.5)], "Side by side": [down(0, 0.5)],
 	"Three": [across(0, 0.42), down(1, 0.5)], "Strip": [across(0, 0.3333), across(1, 0.5)], "Tall one": [down(0, 0.45), across(1, 0.5)],
 	"Manga": [across(0, 0.42, 0.32), across(1, 0.5, 0.57), down(1, 0.54, 0.44)],
@@ -36,6 +39,10 @@ static var LAYOUTS := {
 	"Five": [across(0, 0.34), down(0, 0.6), across(2, 0.5), down(3, 0.4)],
 	"Six": [across(0, 0.3333), across(1, 0.5), down(0, 0.5), down(2, 0.5), down(4, 0.5)],
 	"Big finish": [across(0, 0.28), down(0, 0.36), down(1, 0.5)]}
+
+## The layouts for so many pictures of normal panels.
+static func for_many(many: int) -> Array:
+	return LAYOUTS.keys().filter(func(n: String) -> bool: return LAYOUTS[n].size() + 1 == many and not "atefold" in n)
 
 var page := {}:
 	set(v):
@@ -405,6 +412,18 @@ static func fit(a: Dictionary, wide: float, f: Dictionary) -> Rect2:
 	mid += f.move
 	mid = mid.clamp(a.seen.position + s / 2, a.seen.end - s / 2)
 	return Rect2(mid - s / 2, s)
+
+## The zoom that shows the whole panel, side to side and top to bottom, and not only its people.
+static func zoom_for_all(a: Dictionary, wide: float) -> float:
+	return fit(a, wide, {move = Vector2.ZERO, zoom = 1.0}).size.y / clampf(maxf(1, a.shape / wide), 0.12, minf(a.seen.size.y, a.seen.size.x / wide))
+
+## Something at the sides of this frame's panel isn't seen. Of a normal panel that is often so, and no loss: there it counts from a fifth on.
+func cut_off(i: int) -> bool:
+	var a := about(frame(page, i).pic)
+	if a.is_empty() or part(i).size.x >= a.shape * (0.985 if a.shape > 1.9 else 0.8):
+		return false
+	var b := box(outline(i)).size
+	return zoom_for_all(a, b.x / b.y) < frame(page, i).zoom - 0.01  # a photo has nothing more to show
 
 func _letters() -> int:
 	return maxi(_least(), roundi(size.x * 0.027))

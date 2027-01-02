@@ -110,6 +110,7 @@ var _lights: Node3D  ## and its light
 var _flat := []  ## [material, its colour as made] of the windows and the far hills
 var _trying := 0  ## counts up, so that a round of light pictures that isn't wanted any more stops
 var _is_trying := false  ## the light in the scene is now and then another one; nothing on the page may be drawn with it
+var _peeking := false  ## the same with pictures of every view (try_views): nothing in the scene changes for those
 var pixels := 1.0  ## screen pixels to one unit of the page
 var view := {}  ## side, up (degrees), far, at (what it looks at)
 var _fingers := {}  ## index -> place
@@ -388,6 +389,9 @@ func try_lights(names: Array, got: Callable) -> void:
 ## The scene has its own light again.
 func stop_trying() -> void:
 	_trying += 1
+	if _peeking:
+		_peeking = false
+		OS.low_processor_usage_mode = true
 	if not _is_trying:
 		return
 	_is_trying = false
@@ -684,6 +688,10 @@ func _in_the_way(but: Array, r := NEAR, open := false, from := 0.0, to := INF) -
 			all.append(_bounds(_body(p, p.spot, r)))
 	return all
 
+## Those one can be dragged into, and that are dragged over others: a cube of jelly. Newcomers stay out of them.
+func _hollow() -> Array:
+	return people.filter(func(p: Person) -> bool: return p.hero.hollow)
+
 static func _bounds(pts: PackedVector2Array) -> Array:
 	var box := Rect2(pts[0], Vector2.ZERO)
 	for q in pts:
@@ -753,7 +761,7 @@ func walk(p: Person, spot: Vector2, turn: float) -> void:
 	elif spot.is_equal_approx(p.spot) and p.pose != "Sleep":  # only turned round
 		stand(p, spot, turn)
 	else:
-		stand(p, _towards(p.spot, spot, _long.bind(turn, p.hero.wide) if p.pose == "Sleep" else _four.bind(turn, p.hero.height, p.hero.wide) if p.hero.beast else _round_one.bind(BODY + p.hero.wide), _in_the_way([p], NEAR, false, high_of(p), p.hero.position.y + p.hero.height), spots), turn)
+		stand(p, _towards(p.spot, spot, _long.bind(turn, p.hero.wide) if p.pose == "Sleep" else _four.bind(turn, p.hero.height, p.hero.wide) if p.hero.beast else _round_one.bind(BODY + p.hero.wide), _in_the_way([p] + _hollow(), NEAR, p.hero.hollow, high_of(p), p.hero.position.y + p.hero.height), spots), turn)
 
 static func _round_one(s: Vector2, r := BODY) -> PackedVector2Array:
 	var pts := PackedVector2Array()
@@ -779,7 +787,7 @@ func push(t: Thing, spot: Vector2, turn: float) -> void:
 		var g := top.ground().grow(-0.03)
 		t.spot = top.spot + (spot - top.spot).rotated(deg_to_rad(top.turn)).clamp(g.position, g.end).rotated(-deg_to_rad(top.turn))
 	else:
-		var those := _in_the_way([t], BODY, t.kind in Thing.OPEN, t.up, _top(t))
+		var those := _in_the_way([t] + _hollow(), BODY, t.kind in Thing.OPEN, t.up, _top(t))
 		t.spot = _towards(was, spot, t.corners, those, ground)
 		if by != 0.0 and _out(t.corners(), those) != Vector2.ZERO:  # no room to turn here
 			t.turn = wrapf(t.turn - by, -180, 180)
@@ -958,16 +966,66 @@ static func front() -> Dictionary:
 
 ## The camera stays on the open side of the street: there is nothing built behind it.
 func look(v: Dictionary) -> void:
+	view = held_in(v)
+	_aim(cam, view)
+	redraw()
+
+## The same view, as far as the camera may go.
+func held_in(v: Dictionary) -> Dictionary:
 	var at: Vector3 = v.at
 	var more: float = people.reduce(func(m: float, p: Person) -> float: return maxf(m, p.lift), 0.0)  # up to whoever is high in the air
-	view = {side = clampf(v.side, -34, 34), up = clampf(v.up, -4, 38), far = clampf(v.far, 1.1, far_off),
+	return {side = clampf(v.side, -34, 34), up = clampf(v.up, -4, 38), far = clampf(v.far, 1.1, far_off),
 		at = at.clamp(Vector3(-0.9 if not gate else -2.2, 0.2, -0.6), Vector3(0.9 if not gate else 2.2, 1.5 + more, 0.3))}
-	var a := deg_to_rad(view.side)
-	var b := deg_to_rad(view.up)
-	cam.position = view.at + Vector3(sin(a) * cos(b), sin(b), cos(a) * cos(b)) * view.far
-	cam.position.y = maxf(cam.position.y, 0.12)
-	cam.look_at_from_position(cam.position, view.at)
-	redraw()
+
+static func _aim(c: Camera3D, v: Dictionary) -> void:
+	var a := deg_to_rad(v.side)
+	var b := deg_to_rad(v.up)
+	var from: Vector3 = v.at + Vector3(sin(a) * cos(b), sin(b), cos(a) * cos(b)) * v.far
+	from.y = maxf(from.y, 0.12)
+	c.look_at_from_position(from, v.at)
+
+## How everyone() would look, without looking.
+func view_of_everyone() -> Dictionary:
+	var was := view
+	var when := changed
+	everyone()
+	var v := view
+	look(was)
+	changed = when
+	return v
+
+static func same_view(a: Dictionary, b: Dictionary) -> bool:
+	return absf(a.side - b.side) < 0.1 and absf(a.up - b.up) < 0.1 and absf(a.far - b.far) < 0.01 and a.at.distance_to(b.at) < 0.01
+
+## This scene, small, seen from each of these places ({name: view}); got(name, picture) as each one is ready.
+func try_views(views: Dictionary, got: Callable) -> void:
+	stop_trying()
+	if views.is_empty() or _saving:
+		return
+	var mine := _trying
+	var v := SubViewport.new()
+	v.world_3d = vp.world_3d if not vp.own_world_3d else vp.find_world_3d()
+	v.size = Vector2i((Vector2(size.x / maxf(size.y, 1), 1) * sqrt(44000.0 * size.y / maxf(size.x, 1))).round())
+	v.msaa_3d = Viewport.MSAA_4X
+	v.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	add_child(v)
+	var c := Camera3D.new()
+	v.add_child(c)
+	c.cull_mask = cam.cull_mask
+	c.fov = cam.fov
+	_peeking = true
+	OS.low_processor_usage_mode = false  # else no frame is drawn while nothing on the page changes
+	for n: String in views:
+		_aim(c, views[n])
+		v.render_target_update_mode = SubViewport.UPDATE_ONCE
+		await get_tree().process_frame
+		await RenderingServer.frame_post_draw
+		if mine != _trying:
+			break
+		got.call(n, ImageTexture.create_from_image(v.get_texture().get_image()))
+	v.queue_free()
+	if mine == _trying:
+		stop_trying()
 
 ## The panel as a picture, 2048 wide (a gatefold half as much again), whatever the screen's size.
 func picture() -> Image:

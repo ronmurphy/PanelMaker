@@ -12,6 +12,7 @@ var small := false  ## a cat
 var painted := false  ## its colours are on the points, tuft by tuft: an owlbear (as the cats' and the wolves')
 var beast := false  ## on four legs, its head in front: a wolf
 var wide := 0.0  ## so much wider than a hero, to each side (metres): others keep off that much more
+var hollow := false  ## others may be dragged into it: the Gelatinous Cube
 var away := {}  ## "Aim" -> the parts that pose leaves out (an arrow, a shut book's pages)
 var _parts := {}  ## those parts: name -> MeshInstance3D
 var height := 1.0
@@ -137,6 +138,7 @@ func _take(scene: Node, state: GLTFState) -> bool:
 			beast = x.get("kind", "") == "beast"
 			painted = int(x.get("painted", 0)) == 1 or small or beast
 			wide = float(x.get("wide", 0.0))
+			hollow = int(x.get("hollow", 0)) == 1
 			away = JSON.parse_string(x.get("away", "{}"))
 			parts = JSON.parse_string(x.get("parts", "{}"))
 	if pose_faces.is_empty():
@@ -146,6 +148,10 @@ func _take(scene: Node, state: GLTFState) -> bool:
 	style = w.style
 	for m: MeshInstance3D in scene.find_children("*", "MeshInstance3D", true, false):
 		m.layers = 2  # the map from above leaves the people out
+		for i in m.mesh.get_surface_count():
+			var mat := m.mesh.surface_get_material(i) as BaseMaterial3D
+			if mat and mat.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED:  # clear jelly: it would darken all that's in it
+				m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		if away.values().any(func(a: Array) -> bool: return String(m.name) in a):
 			_parts[String(m.name)] = m
 	_true_colours(scene)
